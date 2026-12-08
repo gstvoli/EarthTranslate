@@ -1,0 +1,43 @@
+import hashlib
+import io
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import piper_voices
+
+
+class VoiceManagerTests(unittest.TestCase):
+    def test_voice_paths_are_confined_to_language_directory(self):
+        for language in piper_voices.VOICES:
+            model, config = piper_voices.model_paths(Path("voices-root"), language)
+            self.assertEqual(model.parent, Path("voices-root") / "voices" / language)
+            self.assertEqual(config.name, model.name + ".json")
+
+    def test_download_verifies_size_and_hash(self):
+        contents = b"test model"
+        digest = hashlib.sha256(contents).hexdigest()
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "model"
+            with patch("urllib.request.urlopen", return_value=io.BytesIO(contents)):
+                piper_voices.download("https://example.org/model", output, len(contents), digest)
+            self.assertEqual(output.read_bytes(), contents)
+            with patch("urllib.request.urlopen", return_value=io.BytesIO(contents)):
+                with self.assertRaises(ValueError):
+                    piper_voices.download("https://example.org/model", output, len(contents), "0" * 64)
+
+    def test_remove_only_deletes_selected_voice_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for language in ("pt", "en"):
+                for file in piper_voices.model_paths(root, language):
+                    file.parent.mkdir(parents=True, exist_ok=True)
+                    file.write_text("test")
+            piper_voices.remove(root, ["pt"])
+            self.assertFalse(any(file.exists() for file in piper_voices.model_paths(root, "pt")))
+            self.assertTrue(all(file.exists() for file in piper_voices.model_paths(root, "en")))
+
+
+if __name__ == "__main__":
+    unittest.main()

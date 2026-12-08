@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::{collections::HashMap, fs, path::PathBuf, sync::Mutex, time::Duration};
+use std::{collections::HashMap, fs, io::Write, path::PathBuf, process::{Command, Stdio}, sync::{Arc, Mutex}, time::Duration};
 
 use keyring::Entry;
 use reqwest::Client;
@@ -22,6 +22,68 @@ struct AppState {
     shortcuts: Mutex<NativeSettings>,
     api_keys: Mutex<HashMap<String, String>>,
     translation_client: Client,
+    voice_operation: Arc<Mutex<()>>,
+}
+
+const PIPER_SCRIPT: &str = include_str!("../../scripts/piper_voices.py");
+
+#[tauri::command]
+async fn manage_piper(
+    state: State<'_, AppState>,
+    action: String,
+    language: Option<String>,
+    text: Option<String>,
+) -> Result<String, String> {
+    let lock = state.voice_operation.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = lock.lock().map_err(|_| "Não foi possível acessar as vozes.".to_string())?;
+        let mut arguments = Vec::new();
+        match action.as_str() {
+            "list" => arguments.extend(["list", "--json"]),
+            "install" | "remove" | "speak" => {
+                let lang = language.as_deref().ok_or("Informe o idioma.")?;
+                if !matches!(lang, "pt" | "en" | "ja") {
+                    return Err("Idioma de voz não suportado.".into());
+                }
+                arguments.extend([action.as_str(), lang]);
+                if action == "speak" {
+                    let content = text.as_deref().unwrap_or("");
+                    if content.trim().is_empty() || content.len() > 20_000 {
+                        return Err("Informe um texto de até 20.000 bytes para ouvir.".into());
+                    }
+                    arguments.extend(["--stdin", "--base64"]);
+                }
+            }
+            _ => return Err("Operação de voz não suportada.".into()),
+        }
+        let mut command = Command::new("py");
+        command.args(["-3", "-c", PIPER_SCRIPT]).args(arguments);
+        command.env("PYTHONUTF8", "1");
+        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x08000000);
+        }
+        let mut child = command.spawn().map_err(|error| format!(
+            "Não foi possível iniciar o Python. Instale Python 3.10 ou superior para usar o Piper: {error}"
+        ))?;
+        if action == "speak" {
+            if let Some(mut input) = child.stdin.take() {
+                input.write_all(text.as_deref().unwrap_or("").as_bytes())
+                    .map_err(|error| format!("Não foi possível enviar o texto ao Piper: {error}"))?;
+            }
+        } else {
+            drop(child.stdin.take());
+        }
+        let output = child.wait_with_output()
+            .map_err(|error| format!("Falha ao executar o Piper: {error}"))?;
+        if !output.status.success() {
+            let details = String::from_utf8_lossy(&output.stderr);
+            return Err(format!("Falha na operação de voz: {}", details.trim()));
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    }).await.map_err(|error| format!("Falha na tarefa de voz: {error}"))?
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -657,6 +719,7 @@ fn main() {
                 shortcuts: Mutex::new(shortcuts),
                 api_keys: Mutex::new(HashMap::new()),
                 translation_client,
+                voice_operation: Arc::new(Mutex::new(())),
             });
             Ok(())
         })
@@ -666,6 +729,7 @@ fn main() {
             set_global_shortcuts,
             save_translation_api_key,
             has_translation_api_key,
+            manage_piper,
             hide_main_window,
             translate
         ])

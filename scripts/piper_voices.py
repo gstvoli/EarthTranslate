@@ -1,0 +1,161 @@
+"""Gerenciador experimental de vozes Piper para Windows.
+
+Requer Python 3.10+ de 64 bits. Nenhuma instalação acontece sem o comando install.
+"""
+
+import argparse
+import base64
+import hashlib
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import urllib.request
+import venv
+
+
+REVISION = "7e394cbe8861b97c4b4bccbae60f2ce57dcd916f"
+BASE_URL = f"https://huggingface.co/rhasspy/piper-voices/resolve/{REVISION}"
+VOICES = {
+    "pt": ("pt/pt_BR/cadu/medium/pt_BR-cadu-medium", 63221984,
+           "d5a662e3f606d5a49dd29ba9ce90c304ae45dd9543f8b0c773bcb0de282499de"),
+    "en": ("en/en_US/lessac/medium/en_US-lessac-medium", 63201294,
+           "5efe09e69902187827af646e1a6e9d269dee769f9877d17b16b1b46eeaaf019f"),
+    "ja": ("ja/ja_JP/hi_fi_captain/medium/ja_JP-hi_fi_captain-medium", 76753841,
+           "03353b7ccece261223ad74de482eb7fcc7477214eae481e4202350529082258c"),
+}
+
+
+def data_dir():
+    if os.name != "nt" or not os.environ.get("LOCALAPPDATA"):
+        raise RuntimeError("O gerenciamento de vozes requer Windows e LOCALAPPDATA.")
+    return Path(os.environ["LOCALAPPDATA"]) / "EarthTranslate" / "piper"
+
+
+def model_paths(root, language):
+    name = VOICES[language][0].split("/")[-1]
+    return root / "voices" / language / f"{name}.onnx", root / "voices" / language / f"{name}.onnx.json"
+
+
+def download(url, target, expected_size=None, expected_hash=None):
+    digest = hashlib.sha256()
+    count = 0
+    request = urllib.request.Request(url, headers={"User-Agent": "EarthTranslate-Piper/1"})
+    with urllib.request.urlopen(request, timeout=60) as response, target.open("wb") as output:
+        while chunk := response.read(1024 * 1024):
+            count += len(chunk)
+            # Limit config downloads as well as model downloads.
+            if count > (expected_size if expected_size is not None else 1024 * 1024):
+                raise ValueError("O arquivo baixado é maior que o esperado.")
+            digest.update(chunk)
+            output.write(chunk)
+    if expected_size is not None and count != expected_size:
+        raise ValueError("O arquivo baixado está incompleto.")
+    if expected_hash is not None and digest.hexdigest() != expected_hash:
+        raise ValueError("A integridade do modelo de voz não foi confirmada.")
+
+
+def install(root, languages):
+    runtime = root / "runtime"
+    python = runtime / "Scripts" / "python.exe"
+    if not python.is_file():
+        print("Criando ambiente isolado para o Piper...", flush=True)
+        venv.create(runtime, with_pip=True)
+    # O japonês requer pyopenjtalk-plus, incluindo seu dicionário.
+    package = "piper-tts[ja]==1.9.0" if "ja" in languages else "piper-tts==1.9.0"
+    print("Instalando o motor e as dependências em ambiente isolado...", flush=True)
+    subprocess.run([str(python), "-m", "pip", "install", "--only-binary=:all:", package], check=True)
+    for language in languages:
+        path, size, checksum = VOICES[language]
+        model, config = model_paths(root, language)
+        model.parent.mkdir(parents=True, exist_ok=True)
+        print(f"Baixando voz {language.upper()} ({size / 1_000_000:.0f} MB)...", flush=True)
+        with tempfile.TemporaryDirectory(prefix="download-", dir=model.parent) as tmp:
+            tmpdir = Path(tmp)
+            new_model, new_config = tmpdir / model.name, tmpdir / config.name
+            download(f"{BASE_URL}/{path}.onnx", new_model, size, checksum)
+            download(f"{BASE_URL}/{path}.onnx.json", new_config)
+            # Conferir o JSON antes de substituir uma instalação existente.
+            import json
+            with new_config.open(encoding="utf-8") as file:
+                json.load(file)
+            new_config.replace(config)
+            new_model.replace(model)
+        print(f"Voz {language.upper()} instalada.", flush=True)
+
+
+def remove(root, languages):
+    for language in languages:
+        model, config = model_paths(root, language)
+        for path in (model, config):
+            if path.is_file():
+                path.unlink()
+        print(f"Arquivos da voz {language.upper()} removidos.")
+
+
+def speak(root, language, text, as_base64=False):
+    model, config = model_paths(root, language)
+    python = root / "runtime" / "Scripts" / "python.exe"
+    if not model.is_file() or not config.is_file() or not python.is_file():
+        raise RuntimeError(f"Voz {language.upper()} não instalada. Execute install {language}.")
+    if not text.strip():
+        raise ValueError("Informe um texto para reproduzir.")
+    # Texto por stdin: não aparece na linha de comando do processo.
+    with tempfile.TemporaryDirectory(prefix="earthtranslate-speech-") as directory:
+        output = Path(directory) / "speech.wav"
+        subprocess.run(
+            [str(python), "-m", "piper_tts", "--model", str(model), "--output-file", str(output)],
+            input=text.encode("utf-8"), check=True,
+            env={**os.environ, "PYTHONUTF8": "1"},
+        )
+        if as_base64:
+            print(base64.b64encode(output.read_bytes()).decode("ascii"))
+        else:
+            import winsound
+            winsound.PlaySound(str(output), winsound.SND_FILENAME)
+
+
+def main():
+    if sys.version_info < (3, 10):
+        raise RuntimeError("Instale Python 3.10 ou superior para usar o Piper.")
+    parser = argparse.ArgumentParser(description="Instala, remove e testa vozes Piper locais.")
+    actions = parser.add_subparsers(dest="action", required=True)
+    for action in ("install", "remove"):
+        command = actions.add_parser(action)
+        command.add_argument("languages", nargs="+", choices=VOICES)
+    listing = actions.add_parser("list")
+    listing.add_argument("--json", action="store_true")
+    play = actions.add_parser("speak")
+    play.add_argument("language", choices=VOICES)
+    play.add_argument("text", nargs="?", default="")
+    play.add_argument("--stdin", action="store_true")
+    play.add_argument("--base64", action="store_true")
+    args = parser.parse_args()
+    root = data_dir()
+    if args.action == "install":
+        install(root, args.languages)
+    elif args.action == "remove":
+        remove(root, args.languages)
+    elif args.action == "speak":
+        speak(root, args.language, sys.stdin.read() if args.stdin else args.text, args.base64)
+    else:
+        statuses = {}
+        for language in VOICES:
+            model, config = model_paths(root, language)
+            statuses[language] = model.is_file() and config.is_file()
+        if args.json:
+            import json
+            print(json.dumps(statuses))
+        else:
+            for language, installed in statuses.items():
+                status = "instalada" if installed else "não instalada"
+                print(f"{language.upper()}: {status}")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as error:
+        print(f"Erro: {error}", file=sys.stderr)
+        sys.exit(1)

@@ -18,7 +18,14 @@ import {
 } from "./types";
 
 const settingsKey = "earthtranslate.settings";
+const voiceSetupKey = "earthtranslate.voice-setup-offered";
 type Layout = "standard" | "compact";
+type VoiceLanguage = "pt" | "en" | "ja";
+const voices: { language: VoiceLanguage; label: string; size: string }[] = [
+  { language: "pt", label: "Português (Brasil)", size: "63 MB" },
+  { language: "en", label: "Inglês (EUA)", size: "63 MB" },
+  { language: "ja", label: "Japonês", size: "77 MB + dicionário" },
+];
 const updateCheckTimeout = 4_000;
 const updateDownloadTimeout = 30_000;
 const languageOptions = [
@@ -81,6 +88,12 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [apiKeyInput, setApiKeyInput] = useState("");
   const [hasSavedApiKey, setHasSavedApiKey] = useState(false);
+  const [voiceStatus, setVoiceStatus] = useState<Partial<Record<VoiceLanguage, boolean>>>({});
+  const [showVoiceSetup, setShowVoiceSetup] = useState(() => localStorage.getItem(voiceSetupKey) !== "done");
+  const [voiceBusy, setVoiceBusy] = useState("");
+  const [voiceMessage, setVoiceMessage] = useState("");
+  const [playingVoice, setPlayingVoice] = useState(false);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
   const [text, setText] = useState("");
   const [translation, setTranslation] = useState("");
   const [detectedLanguage, setDetectedLanguage] = useState<string>();
@@ -128,6 +141,71 @@ export default function App() {
       isActive = false;
     };
   }, [showSettings, draftSettings.provider]);
+
+  async function refreshVoices() {
+    try {
+      const result = await invoke<string>("manage_piper", { action: "list" });
+      setVoiceStatus(JSON.parse(result) as Record<VoiceLanguage, boolean>);
+    } catch (reason) {
+      setVoiceMessage(String(reason));
+    }
+  }
+
+  useEffect(() => {
+    if (showSettings) void refreshVoices();
+  }, [showSettings]);
+
+  useEffect(() => () => {
+    audioRef.current?.pause();
+    audioRef.current = null;
+  }, []);
+
+  async function changeVoice(action: "install" | "remove", language: VoiceLanguage) {
+    setVoiceBusy(language);
+    setVoiceMessage(action === "install"
+      ? "Baixando e instalando. Isso pode levar vários minutos..."
+      : "Removendo voz...");
+    try {
+      await invoke("manage_piper", { action, language });
+      await refreshVoices();
+      setVoiceMessage(action === "install" ? "Voz instalada." : "Voz removida.");
+    } catch (reason) {
+      setVoiceMessage(String(reason));
+    } finally {
+      setVoiceBusy("");
+    }
+  }
+
+  async function speakText(content: string, language?: string) {
+    if (playingVoice) {
+      audioRef.current?.pause();
+      audioRef.current = null;
+      setPlayingVoice(false);
+      return;
+    }
+    const lang = language?.toLowerCase().split(/[-_]/)[0];
+    if (!lang || !["pt", "en", "ja"].includes(lang)) {
+      setError("Selecione português, inglês ou japonês. Para detecção automática, traduza o texto primeiro.");
+      return;
+    }
+    setVoiceBusy("speak");
+    setError("");
+    try {
+      const audioData = await invoke<string>("manage_piper", {
+        action: "speak", language: lang, text: content,
+      });
+      const audio = new Audio(`data:audio/wav;base64,${audioData}`);
+      audioRef.current = audio;
+      audio.onended = () => { audioRef.current = null; setPlayingVoice(false); };
+      audio.onerror = () => { audioRef.current = null; setPlayingVoice(false); setError("Não foi possível reproduzir o áudio."); };
+      await audio.play();
+      setPlayingVoice(true);
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setVoiceBusy("");
+    }
+  }
 
   useEffect(() => {
     let isActive = true;
@@ -400,10 +478,11 @@ export default function App() {
           </div>
           <form onSubmit={translate}>
             <div className="compact-entry">
+              <button className="secondary-button voice-button" type="button" aria-label="Ouvir texto original" disabled={!text.trim() || !!voiceBusy} onClick={() => void speakText(text, settings.sourceLanguage === "auto" ? detectedLanguage : settings.sourceLanguage)}>🔊</button>
               <input
                 ref={quickInputRef}
                 value={text}
-                onChange={(event) => setText(event.target.value)}
+                onChange={(event) => { setText(event.target.value); setDetectedLanguage(undefined); }}
                 onKeyDown={handleEditorKeyDown}
                 placeholder="Palavra ou frase..."
                 aria-label="Texto para traduzir"
@@ -414,14 +493,15 @@ export default function App() {
             </div>
           </form>
           <div className="compact-result">
-            <output>{translation || error || "A tradução aparecerá aqui."}</output>
+            <output>{error || translation || "A tradução aparecerá aqui."}</output>
             {alternativeTranslations.length > 0 && (
               <p className="compact-alternatives">Também: {alternativeTranslations.join(" · ")}</p>
             )}
             {translation && (
-              <button className="text-button" type="button" onClick={() => void copyTranslation()}>
-                Copiar
-              </button>
+              <div className="voice-actions">
+                <button className="text-button" type="button" disabled={!!voiceBusy} onClick={() => void speakText(translation, settings.targetLanguage)}>{playingVoice ? "Parar" : "🔊 Ouvir"}</button>
+                <button className="text-button" type="button" onClick={() => void copyTranslation()}>Copiar</button>
+              </div>
             )}
           </div>
           <footer className="compact-footer">
@@ -452,13 +532,14 @@ export default function App() {
                 id="source-text"
                 ref={textAreaRef}
                 value={text}
-                onChange={(event) => setText(event.target.value)}
+                onChange={(event) => { setText(event.target.value); setDetectedLanguage(undefined); }}
                 onKeyDown={handleEditorKeyDown}
                 placeholder="Digite ou cole algo para traduzir..."
                 spellCheck
               />
               <div className="panel-footer">
                 <span>{text.length} caracteres</span>
+                <button className="text-button" type="button" disabled={!text.trim() || !!voiceBusy} onClick={() => void speakText(text, settings.sourceLanguage === "auto" ? detectedLanguage : settings.sourceLanguage)}>{playingVoice ? "Parar" : "🔊 Ouvir"}</button>
                 <button className="primary-button" type="submit" disabled={!text.trim() || isTranslating}>
                   {isTranslating ? "Traduzindo..." : `Traduzir · ${settings.translateShortcut}`}
                 </button>
@@ -505,6 +586,7 @@ export default function App() {
               </div>
               <div className="panel-footer">
                 <span>{detectedLanguage ? `Idioma detectado: ${detectedLanguage}` : ""}</span>
+                <button className="text-button" type="button" disabled={!translation || !!voiceBusy} onClick={() => void speakText(translation, settings.targetLanguage)}>{playingVoice ? "Parar" : "🔊 Ouvir"}</button>
                 <button className="secondary-button" type="button" onClick={copyTranslation} disabled={!translation}>
                   Copiar · {settings.copyShortcut}
                 </button>
@@ -590,6 +672,20 @@ export default function App() {
                 </label>
               )}
             </div>
+            <section className="voice-settings" aria-label="Vozes offline">
+              <h3>Vozes offline · Piper</h3>
+              <p>Instalação opcional. Requer Python 3.10+ de 64 bits com pip e internet apenas para instalar. O motor e as dependências ocupam espaço adicional.</p>
+              {voices.map(({ language, label, size }) => (
+                <div className="voice-row" key={language}>
+                  <span>{label} · {size} · {voiceStatus[language] ? "instalada" : "não instalada"}</span>
+                  <button className="secondary-button" type="button" disabled={!!voiceBusy} onClick={() => void changeVoice(voiceStatus[language] ? "remove" : "install", language)}>
+                    {voiceStatus[language] ? "Remover" : "Instalar"}
+                  </button>
+                </div>
+              ))}
+              <p>O Piper é GPL-3.0+. A voz japonesa é CC BY-NC-SA 4.0; consulte as licenças antes de uso comercial.</p>
+              {voiceMessage && <p role="status">{voiceMessage}</p>}
+            </section>
             <p className="settings-note">Clique em um campo de atalho e pressione a nova combinação. Os dois atalhos globais precisam conter ao menos um modificador. MyMemory é gratuito, com limite de 5.000 caracteres por dia e 500 bytes por chamada. As chaves do LibreTranslate e do Google Cloud Translation são armazenadas separadamente no Gerenciador de Credenciais do Windows, nunca no navegador local.</p>
             <div className="app-metadata">
               <span>Versão {appMetadata?.version ?? "…"}</span>
@@ -604,6 +700,24 @@ export default function App() {
                 <button className="text-button" type="button" onClick={() => setShowSettings(false)}>Cancelar</button>
                 <button className="primary-button" type="button" onClick={() => void saveSettings()}>Salvar</button>
               </div>
+            </div>
+          </section>
+        </div>
+      )}
+      {!startupUpdate && showVoiceSetup && !showSettings && (
+        <div className="modal-backdrop" role="presentation">
+          <section className="settings-modal" role="dialog" aria-modal="true" aria-labelledby="voice-setup-title">
+            <div className="modal-heading">
+              <div>
+                <p className="eyebrow">PRIMEIRO ACESSO</p>
+                <h2 id="voice-setup-title">Vozes offline opcionais</h2>
+              </div>
+            </div>
+            <p className="settings-note">Escolha se deseja instalar vozes Piper para português, inglês e japonês. A instalação requer internet, Python 3.10+ com pip e espaço adicional no disco. Depois de instaladas, as vozes funcionam offline.</p>
+            <p className="settings-note">Você pode instalar ou remover vozes a qualquer momento nas configurações. A voz japonesa tem licença não comercial.</p>
+            <div className="modal-actions">
+              <button className="text-button" type="button" onClick={() => { localStorage.setItem(voiceSetupKey, "done"); setShowVoiceSetup(false); }}>Agora não</button>
+              <button className="primary-button" type="button" onClick={() => { localStorage.setItem(voiceSetupKey, "done"); setShowVoiceSetup(false); openSettings(); }}>Escolher vozes</button>
             </div>
           </section>
         </div>
