@@ -1,8 +1,10 @@
 import hashlib
 import io
+import json
 from pathlib import Path
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from unittest.mock import patch
 
 import piper_voices
@@ -20,12 +22,37 @@ class VoiceManagerTests(unittest.TestCase):
         digest = hashlib.sha256(contents).hexdigest()
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "model"
+            progress = []
             with patch("urllib.request.urlopen", return_value=io.BytesIO(contents)):
-                piper_voices.download("https://example.org/model", output, len(contents), digest)
+                piper_voices.download("https://example.org/model", output, len(contents), digest,
+                                      lambda current, total: progress.append((current, total)))
             self.assertEqual(output.read_bytes(), contents)
+            self.assertEqual(progress, [(len(contents), len(contents))])
             with patch("urllib.request.urlopen", return_value=io.BytesIO(contents)):
                 with self.assertRaises(ValueError):
                     piper_voices.download("https://example.org/model", output, len(contents), "0" * 64)
+
+    def test_install_reports_stages_and_download_percentage(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            python = root / "runtime" / "Scripts" / "python.exe"
+            python.parent.mkdir(parents=True)
+            python.touch()
+
+            def fake_download(url, target, expected_size=None, expected_hash=None, on_progress=None):
+                if on_progress:
+                    on_progress(1, 2)
+                target.write_text("{}" if url.endswith(".json") else "model")
+
+            messages = io.StringIO()
+            with patch("subprocess.run"), patch.object(piper_voices, "download", side_effect=fake_download):
+                with redirect_stdout(messages):
+                    piper_voices.install(root, ["pt"], json_progress=True)
+            events = [json.loads(line) for line in messages.getvalue().splitlines()]
+            self.assertEqual([event["phase"] for event in events],
+                             ["dependencies", "download", "download", "verify", "complete"])
+            self.assertEqual(events[2]["percent"], 50)
+            self.assertIsNone(events[3]["percent"])
 
     def test_remove_only_deletes_selected_voice_files(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -21,6 +21,12 @@ const settingsKey = "earthtranslate.settings";
 const voiceSetupKey = "earthtranslate.voice-setup-offered";
 type Layout = "standard" | "compact";
 type VoiceLanguage = "pt" | "en" | "ja";
+type VoiceProgress = {
+  language: VoiceLanguage;
+  phase: string;
+  message: string;
+  percent: number | null;
+};
 const voices: { language: VoiceLanguage; label: string; size: string }[] = [
   { language: "pt", label: "Português (Brasil)", size: "63 MB" },
   { language: "en", label: "Inglês (EUA)", size: "63 MB" },
@@ -92,6 +98,7 @@ export default function App() {
   const [showVoiceSetup, setShowVoiceSetup] = useState(() => localStorage.getItem(voiceSetupKey) !== "done");
   const [voiceBusy, setVoiceBusy] = useState("");
   const [voiceMessage, setVoiceMessage] = useState("");
+  const [voiceProgress, setVoiceProgress] = useState<VoiceProgress | null>(null);
   const [playingVoice, setPlayingVoice] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [text, setText] = useState("");
@@ -155,6 +162,13 @@ export default function App() {
     if (showSettings) void refreshVoices();
   }, [showSettings]);
 
+  useEffect(() => {
+    const unregister = listen<VoiceProgress>("piper:progress", (event) => {
+      setVoiceProgress(event.payload);
+    });
+    return () => { void unregister.then((unlisten) => unlisten()); };
+  }, []);
+
   useEffect(() => () => {
     audioRef.current?.pause();
     audioRef.current = null;
@@ -165,6 +179,9 @@ export default function App() {
     setVoiceMessage(action === "install"
       ? "Baixando e instalando. Isso pode levar vários minutos..."
       : "Removendo voz...");
+    setVoiceProgress(action === "install"
+      ? { language, phase: "prepare", message: "Iniciando instalação...", percent: null }
+      : null);
     try {
       await invoke("manage_piper", { action, language });
       await refreshVoices();
@@ -173,6 +190,7 @@ export default function App() {
       setVoiceMessage(String(reason));
     } finally {
       setVoiceBusy("");
+      setVoiceProgress(null);
     }
   }
 
@@ -684,9 +702,23 @@ export default function App() {
                 </div>
               ))}
               <p>O Piper é GPL-3.0+. A voz japonesa é CC BY-NC-SA 4.0; consulte as licenças antes de uso comercial.</p>
-              {voiceMessage && <p role="status">{voiceMessage}</p>}
+              {voiceProgress ? (
+                <div className="voice-progress" role="status" aria-live="polite">
+                  <span>
+                    {voiceProgress.message}
+                    {voiceProgress.phase === "download" && voiceProgress.percent !== null
+                      ? ` ${voiceProgress.percent}% do modelo`
+                      : ""}
+                  </span>
+                  <progress
+                    aria-label={`Instalação da voz ${voiceProgress.language.toUpperCase()}`}
+                    max={100}
+                    value={voiceProgress.percent ?? undefined}
+                  />
+                </div>
+              ) : voiceMessage && <p role="status">{voiceMessage}</p>}
             </section>
-            <p className="settings-note">Clique em um campo de atalho e pressione a nova combinação. Os dois atalhos globais precisam conter ao menos um modificador. MyMemory é gratuito, com limite de 5.000 caracteres por dia e 500 bytes por chamada. As chaves do LibreTranslate e do Google Cloud Translation são armazenadas separadamente no Gerenciador de Credenciais do Windows, nunca no navegador local.</p>
+            <p className="settings-note">Para alterar um atalho, clique no campo e pressione a nova combinação. Atalhos globais precisam de pelo menos uma tecla modificadora.</p>
             <div className="app-metadata">
               <span>Versão {appMetadata?.version ?? "…"}</span>
               <span>Atualizado em {appMetadata?.commitDate ?? "…"}</span>

@@ -408,6 +408,8 @@ select, .field input {
 .voice-row { align-items: center; display: flex; gap: 12px; justify-content: space-between; margin: 8px 0; }
 .voice-row span { font-size: .75rem; }
 .voice-row button { flex: 0 0 auto; }
+.voice-progress { color: #c8d8c2; display: flex; flex-direction: column; font-size: .72rem; gap: 7px; margin: 10px 0; }
+.voice-progress progress { accent-color: #c2db9b; height: 9px; width: 100%; }
 .field-wide { grid-column: 1 / -1; }
 .field input, .field select { width: 100%; }
 .shortcut-input { color: #ccecab !important; font-weight: 700; }

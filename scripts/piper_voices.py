@@ -6,6 +6,7 @@ Requer Python 3.10+ de 64 bits. Nenhuma instalação acontece sem o comando inst
 import argparse
 import base64
 import hashlib
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -38,7 +39,7 @@ def model_paths(root, language):
     return root / "voices" / language / f"{name}.onnx", root / "voices" / language / f"{name}.onnx.json"
 
 
-def download(url, target, expected_size=None, expected_hash=None):
+def download(url, target, expected_size=None, expected_hash=None, on_progress=None):
     digest = hashlib.sha256()
     count = 0
     request = urllib.request.Request(url, headers={"User-Agent": "EarthTranslate-Piper/1"})
@@ -50,39 +51,63 @@ def download(url, target, expected_size=None, expected_hash=None):
                 raise ValueError("O arquivo baixado é maior que o esperado.")
             digest.update(chunk)
             output.write(chunk)
+            if on_progress is not None:
+                on_progress(count, expected_size)
     if expected_size is not None and count != expected_size:
         raise ValueError("O arquivo baixado está incompleto.")
     if expected_hash is not None and digest.hexdigest() != expected_hash:
         raise ValueError("A integridade do modelo de voz não foi confirmada.")
 
 
-def install(root, languages):
+def install(root, languages, json_progress=False):
+    def progress(language, phase, message, percent=None):
+        if json_progress:
+            print(json.dumps({
+                "language": language,
+                "phase": phase,
+                "message": message,
+                "percent": percent,
+            }), flush=True)
+        else:
+            print(message, flush=True)
+
+    language = languages[0]
     runtime = root / "runtime"
     python = runtime / "Scripts" / "python.exe"
     if not python.is_file():
-        print("Criando ambiente isolado para o Piper...", flush=True)
+        progress(language, "prepare", "Preparando ambiente Python isolado...")
         venv.create(runtime, with_pip=True)
     # O japonês requer pyopenjtalk-plus, incluindo seu dicionário.
     package = "piper-tts[ja]==1.9.0" if "ja" in languages else "piper-tts==1.9.0"
-    print("Instalando o motor e as dependências em ambiente isolado...", flush=True)
-    subprocess.run([str(python), "-m", "pip", "install", "--only-binary=:all:", package], check=True)
+    message = "Instalando o motor Piper e as dependências"
+    if "ja" in languages:
+        message += " (incluindo o dicionário japonês)"
+    progress(language, "dependencies", message + "...")
+    subprocess.run(
+        [str(python), "-m", "pip", "install", "--only-binary=:all:", package],
+        check=True, stdout=sys.stderr if json_progress else None,
+    )
     for language in languages:
         path, size, checksum = VOICES[language]
         model, config = model_paths(root, language)
         model.parent.mkdir(parents=True, exist_ok=True)
-        print(f"Baixando voz {language.upper()} ({size / 1_000_000:.0f} MB)...", flush=True)
+        progress(language, "download", f"Baixando modelo de voz {language.upper()}...", 0)
         with tempfile.TemporaryDirectory(prefix="download-", dir=model.parent) as tmp:
             tmpdir = Path(tmp)
             new_model, new_config = tmpdir / model.name, tmpdir / config.name
-            download(f"{BASE_URL}/{path}.onnx", new_model, size, checksum)
+            def report_download(current, total):
+                percent = min(100, int(current * 100 / total))
+                progress(language, "download", f"Baixando modelo de voz {language.upper()}...", percent)
+
+            download(f"{BASE_URL}/{path}.onnx", new_model, size, checksum, report_download)
+            progress(language, "verify", "Validando e instalando o modelo...")
             download(f"{BASE_URL}/{path}.onnx.json", new_config)
             # Conferir o JSON antes de substituir uma instalação existente.
-            import json
             with new_config.open(encoding="utf-8") as file:
                 json.load(file)
             new_config.replace(config)
             new_model.replace(model)
-        print(f"Voz {language.upper()} instalada.", flush=True)
+        progress(language, "complete", f"Voz {language.upper()} instalada.", 100)
 
 
 def remove(root, languages):
@@ -124,6 +149,8 @@ def main():
     for action in ("install", "remove"):
         command = actions.add_parser(action)
         command.add_argument("languages", nargs="+", choices=VOICES)
+        if action == "install":
+            command.add_argument("--progress-json", action="store_true")
     listing = actions.add_parser("list")
     listing.add_argument("--json", action="store_true")
     play = actions.add_parser("speak")
@@ -134,7 +161,7 @@ def main():
     args = parser.parse_args()
     root = data_dir()
     if args.action == "install":
-        install(root, args.languages)
+        install(root, args.languages, args.progress_json)
     elif args.action == "remove":
         remove(root, args.languages)
     elif args.action == "speak":
@@ -145,7 +172,6 @@ def main():
             model, config = model_paths(root, language)
             statuses[language] = model.is_file() and config.is_file()
         if args.json:
-            import json
             print(json.dumps(statuses))
         else:
             for language, installed in statuses.items():

@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::{collections::HashMap, fs, io::Write, path::PathBuf, process::{Command, Stdio}, sync::{Arc, Mutex}, time::Duration};
+use std::{collections::HashMap, fs, io::{BufRead, BufReader, Read, Write}, path::PathBuf, process::{Command, Stdio}, sync::{Arc, Mutex}, time::Duration};
 
 use keyring::Entry;
 use reqwest::Client;
@@ -29,6 +29,7 @@ const PIPER_SCRIPT: &str = include_str!("../../scripts/piper_voices.py");
 
 #[tauri::command]
 async fn manage_piper(
+    app: AppHandle,
     state: State<'_, AppState>,
     action: String,
     language: Option<String>,
@@ -46,6 +47,9 @@ async fn manage_piper(
                     return Err("Idioma de voz não suportado.".into());
                 }
                 arguments.extend([action.as_str(), lang]);
+                if action == "install" {
+                    arguments.push("--progress-json");
+                }
                 if action == "speak" {
                     let content = text.as_deref().unwrap_or("");
                     if content.trim().is_empty() || content.len() > 20_000 {
@@ -75,6 +79,36 @@ async fn manage_piper(
             }
         } else {
             drop(child.stdin.take());
+        }
+        if action == "install" {
+            let stdout = child.stdout.take().ok_or("Não foi possível acompanhar a instalação.")?;
+            let mut stderr = child.stderr.take().ok_or("Não foi possível acompanhar os erros da instalação.")?;
+            // Consumir stderr em paralelo evita travar o pip quando o buffer enche.
+            let errors = std::thread::spawn(move || {
+                let mut collected = Vec::new();
+                let mut buffer = [0u8; 8192];
+                while let Ok(count) = stderr.read(&mut buffer) {
+                    if count == 0 { break; }
+                    collected.extend_from_slice(&buffer[..count]);
+                    if collected.len() > 65_536 {
+                        collected.drain(..collected.len() - 65_536);
+                    }
+                }
+                collected
+            });
+            for line in BufReader::new(stdout).lines() {
+                if let Ok(line) = line {
+                    if let Ok(progress) = serde_json::from_str::<serde_json::Value>(&line) {
+                        let _ = app.emit("piper:progress", progress);
+                    }
+                }
+            }
+            let status = child.wait().map_err(|error| format!("Falha ao aguardar a instalação: {error}"))?;
+            let details = errors.join().unwrap_or_default();
+            if !status.success() {
+                return Err(format!("Falha na operação de voz: {}", String::from_utf8_lossy(&details).trim()));
+            }
+            return Ok(String::new());
         }
         let output = child.wait_with_output()
             .map_err(|error| format!("Falha ao executar o Piper: {error}"))?;
