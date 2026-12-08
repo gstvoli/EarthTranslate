@@ -523,7 +523,7 @@ export default function App() {
             )}
           </div>
           <footer className="compact-footer">
-            <span>{settings.quickTranslateShortcut}</span>
+            <span>{voiceBusy === "speak" ? "Preparando áudio..." : settings.quickTranslateShortcut}</span>
             <button className="link-button" type="button" onClick={() => void hideApplication()}>Ocultar</button>
           </footer>
         </section>
@@ -613,7 +613,7 @@ export default function App() {
           </form>
 
           <footer className="statusbar">
-            <span>{error || copyFeedback || `Mostrar/ocultar: ${settings.globalShortcut}`}</span>
+            <span>{error || (voiceBusy === "speak" ? "Preparando áudio..." : copyFeedback || `Mostrar/ocultar: ${settings.globalShortcut}`)}</span>
             <button className="link-button" type="button" onClick={() => void hideApplication()}>
               Ocultar · {settings.hideShortcut}
             </button>

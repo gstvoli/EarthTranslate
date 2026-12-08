@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::{collections::HashMap, fs, io::{BufRead, BufReader, Read, Write}, path::PathBuf, process::{Command, Stdio}, sync::{Arc, Mutex}, time::Duration};
+use std::{collections::HashMap, fs, io::{BufRead, BufReader, Read, Write}, path::PathBuf, process::{Child, ChildStdin, ChildStdout, Command, Stdio}, sync::{Arc, Mutex}, time::Duration};
 
 use keyring::Entry;
 use reqwest::Client;
@@ -23,9 +23,71 @@ struct AppState {
     api_keys: Mutex<HashMap<String, String>>,
     translation_client: Client,
     voice_operation: Arc<Mutex<()>>,
+    voice_worker: Arc<Mutex<Option<PiperWorker>>>,
 }
 
 const PIPER_SCRIPT: &str = include_str!("../../scripts/piper_voices.py");
+
+struct PiperWorker {
+    child: Child,
+    input: ChildStdin,
+    output: BufReader<ChildStdout>,
+}
+
+impl PiperWorker {
+    fn start() -> Result<Self, String> {
+        let base = std::env::var_os("LOCALAPPDATA")
+            .ok_or("Não foi possível localizar a pasta de dados do Windows.")?;
+        let python = PathBuf::from(base)
+            .join("EarthTranslate").join("piper").join("runtime")
+            .join("Scripts").join("python.exe");
+        if !python.is_file() {
+            return Err("Instale uma voz Piper nas configurações antes de ouvir.".into());
+        }
+        let mut command = Command::new(python);
+        command.args(["-u", "-c", PIPER_SCRIPT, "worker"])
+            .env("PYTHONUTF8", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x08000000);
+        }
+        let mut child = command.spawn()
+            .map_err(|error| format!("Não foi possível iniciar o motor de voz: {error}"))?;
+        let input = child.stdin.take().ok_or("Não foi possível abrir a entrada do Piper.")?;
+        let output = BufReader::new(child.stdout.take().ok_or("Não foi possível abrir a saída do Piper.")?);
+        Ok(Self { child, input, output })
+    }
+
+    fn synthesize(&mut self, language: &str, text: &str) -> Result<String, String> {
+        let request = json!({ "language": language, "text": text });
+        writeln!(self.input, "{request}")
+            .and_then(|_| self.input.flush())
+            .map_err(|error| format!("Não foi possível enviar o texto ao Piper: {error}"))?;
+        let mut line = String::new();
+        if self.output.read_line(&mut line)
+            .map_err(|error| format!("Não foi possível receber o áudio do Piper: {error}"))? == 0 {
+            return Err("O motor de voz foi encerrado inesperadamente. Tente novamente.".into());
+        }
+        let response: serde_json::Value = serde_json::from_str(&line)
+            .map_err(|_| "O motor de voz retornou uma resposta inválida.".to_string())?;
+        if let Some(error) = response.get("error").and_then(|value| value.as_str()) {
+            return Err(error.to_string());
+        }
+        response.get("audio").and_then(|value| value.as_str())
+            .map(str::to_owned).ok_or_else(|| "O motor de voz não retornou áudio.".to_string())
+    }
+}
+
+impl Drop for PiperWorker {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
 
 #[tauri::command]
 async fn manage_piper(
@@ -36,6 +98,7 @@ async fn manage_piper(
     text: Option<String>,
 ) -> Result<String, String> {
     let lock = state.voice_operation.clone();
+    let worker = state.voice_worker.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = lock.lock().map_err(|_| "Não foi possível acessar as vozes.".to_string())?;
         let mut arguments = Vec::new();
@@ -55,7 +118,20 @@ async fn manage_piper(
                     if content.trim().is_empty() || content.len() > 20_000 {
                         return Err("Informe um texto de até 20.000 bytes para ouvir.".into());
                     }
-                    arguments.extend(["--stdin", "--base64"]);
+                    let mut current = worker.lock()
+                        .map_err(|_| "Não foi possível acessar o motor de voz.".to_string())?;
+                    if current.is_none() {
+                        *current = Some(PiperWorker::start()?);
+                    }
+                    let result = current.as_mut().unwrap().synthesize(lang, content);
+                    if result.is_err() {
+                        *current = None;
+                    }
+                    return result;
+                }
+                if action == "install" || action == "remove" {
+                    // Liberar os arquivos do modelo antes de alterá-los no Windows.
+                    *worker.lock().map_err(|_| "Não foi possível acessar o motor de voz.".to_string())? = None;
                 }
             }
             _ => return Err("Operação de voz não suportada.".into()),
@@ -72,14 +148,7 @@ async fn manage_piper(
         let mut child = command.spawn().map_err(|error| format!(
             "Não foi possível iniciar o Python. Instale Python 3.10 ou superior para usar o Piper: {error}"
         ))?;
-        if action == "speak" {
-            if let Some(mut input) = child.stdin.take() {
-                input.write_all(text.as_deref().unwrap_or("").as_bytes())
-                    .map_err(|error| format!("Não foi possível enviar o texto ao Piper: {error}"))?;
-            }
-        } else {
-            drop(child.stdin.take());
-        }
+        drop(child.stdin.take());
         if action == "install" {
             let stdout = child.stdout.take().ok_or("Não foi possível acompanhar a instalação.")?;
             let mut stderr = child.stderr.take().ok_or("Não foi possível acompanhar os erros da instalação.")?;
@@ -754,6 +823,7 @@ fn main() {
                 api_keys: Mutex::new(HashMap::new()),
                 translation_client,
                 voice_operation: Arc::new(Mutex::new(())),
+                voice_worker: Arc::new(Mutex::new(None)),
             });
             Ok(())
         })

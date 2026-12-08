@@ -3,6 +3,8 @@ import io
 import json
 from pathlib import Path
 import tempfile
+import sys
+import types
 import unittest
 from contextlib import redirect_stdout
 from unittest.mock import patch
@@ -64,6 +66,37 @@ class VoiceManagerTests(unittest.TestCase):
             piper_voices.remove(root, ["pt"])
             self.assertFalse(any(file.exists() for file in piper_voices.model_paths(root, "pt")))
             self.assertTrue(all(file.exists() for file in piper_voices.model_paths(root, "en")))
+
+    def test_worker_reuses_models_and_limits_cache(self):
+        loads = []
+
+        class FakeVoice:
+            @staticmethod
+            def load(path):
+                loads.append(Path(path).name)
+                return FakeVoice()
+
+            def synthesize_wav(self, text, wav):
+                wav.setnchannels(1)
+                wav.setsampwidth(2)
+                wav.setframerate(22050)
+                wav.writeframes(b"\0\0")
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for language in piper_voices.VOICES:
+                for file in piper_voices.model_paths(root, language):
+                    file.parent.mkdir(parents=True, exist_ok=True)
+                    file.touch()
+            requests = [{"language": lang, "text": "test"} for lang in ("pt", "pt", "en", "ja", "pt")]
+            source = io.StringIO("".join(json.dumps(request) + "\n" for request in requests))
+            output = io.StringIO()
+            with patch.dict(sys.modules, {"piper_tts": types.SimpleNamespace(PiperVoice=FakeVoice)}):
+                piper_voices.voice_worker(root, source, output)
+            self.assertEqual(len(loads), 4)
+            self.assertEqual(loads[0], loads[-1])
+            self.assertEqual(len(output.getvalue().splitlines()), 5)
+            self.assertTrue(all("audio" in json.loads(line) for line in output.getvalue().splitlines()))
 
 
 if __name__ == "__main__":

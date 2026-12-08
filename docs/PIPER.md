@@ -26,6 +26,11 @@ dependências e dicionários adicionais. Os modelos são baixados de uma revisã
 fixa e verificados por SHA-256. O áudio gerado é reproduzido localmente; o
 texto não é enviado a serviços externos.
 
+Para reduzir o tempo de espera, o motor é mantido aberto enquanto o aplicativo
+está em execução e conserva até duas vozes carregadas em memória. A primeira
+reprodução de cada voz pode demorar mais; ao instalar ou remover uma voz, o
+motor é reiniciado para liberar os arquivos.
+
 O Piper 1.9.0 é GPL-3.0-or-later. Cada voz tem termos próprios: a voz japonesa
 Hi-Fi Captain usa uma base de dados CC BY-NC-SA 4.0; confira as respectivas
 licenças antes de distribuir ou usar comercialmente. Consulte os cartões de

@@ -5,6 +5,7 @@ Requer Python 3.10+ de 64 bits. Nenhuma instalação acontece sem o comando inst
 
 import argparse
 import base64
+from collections import OrderedDict
 import hashlib
 import json
 import os
@@ -141,6 +142,39 @@ def speak(root, language, text, as_base64=False):
             winsound.PlaySound(str(output), winsound.SND_FILENAME)
 
 
+def voice_worker(root, source=sys.stdin, output=sys.stdout):
+    """Mantém até dois modelos em memória enquanto o aplicativo estiver aberto."""
+    from io import BytesIO
+    import wave
+    from piper_tts import PiperVoice
+
+    loaded = OrderedDict()
+    for line in source:
+        try:
+            request = json.loads(line)
+            language = request.get("language")
+            text = request.get("text", "")
+            if language not in VOICES:
+                raise ValueError("Idioma de voz não suportado.")
+            if not isinstance(text, str) or not text.strip() or len(text.encode("utf-8")) > 20_000:
+                raise ValueError("Informe um texto de até 20.000 bytes para ouvir.")
+            model, config = model_paths(root, language)
+            if not model.is_file() or not config.is_file():
+                raise ValueError(f"Voz {language.upper()} não instalada. Instale-a nas configurações.")
+            if language not in loaded:
+                if len(loaded) >= 2:
+                    loaded.popitem(last=False)
+                loaded[language] = PiperVoice.load(str(model))
+            loaded.move_to_end(language)
+            buffer = BytesIO()
+            with wave.open(buffer, "wb") as wav:
+                loaded[language].synthesize_wav(text, wav)
+            result = {"audio": base64.b64encode(buffer.getvalue()).decode("ascii")}
+        except Exception as error:
+            result = {"error": str(error)}
+        print(json.dumps(result), file=output, flush=True)
+
+
 def main():
     if sys.version_info < (3, 10):
         raise RuntimeError("Instale Python 3.10 ou superior para usar o Piper.")
@@ -153,6 +187,7 @@ def main():
             command.add_argument("--progress-json", action="store_true")
     listing = actions.add_parser("list")
     listing.add_argument("--json", action="store_true")
+    actions.add_parser("worker")
     play = actions.add_parser("speak")
     play.add_argument("language", choices=VOICES)
     play.add_argument("text", nargs="?", default="")
@@ -162,6 +197,8 @@ def main():
     root = data_dir()
     if args.action == "install":
         install(root, args.languages, args.progress_json)
+    elif args.action == "worker":
+        voice_worker(root)
     elif args.action == "remove":
         remove(root, args.languages)
     elif args.action == "speak":
