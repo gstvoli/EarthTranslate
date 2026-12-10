@@ -27,6 +27,10 @@ VOICES = {
     "ja": ("ja/ja_JP/hi_fi_captain/medium/ja_JP-hi_fi_captain-medium", 76753841,
            "03353b7ccece261223ad74de482eb7fcc7477214eae481e4202350529082258c"),
 }
+PHONETIC_VOICES = {
+    "en": "en-us", "pt": "pt-br", "es": "es",
+    "fr": "fr", "de": "de", "it": "it",
+}
 
 
 def data_dir():
@@ -149,15 +153,36 @@ def voice_worker(root, source=sys.stdin, output=sys.stdout):
     from piper_tts import PiperVoice
 
     loaded = OrderedDict()
+    phonemizer = None
     for line in source:
         try:
             request = json.loads(line)
             language = request.get("language")
             text = request.get("text", "")
-            if language not in VOICES:
+            operation = request.get("operation", "speak")
+            if operation not in ("speak", "pronunciation"):
+                raise ValueError("Operação de voz não suportada.")
+            if language not in (VOICES if operation == "speak" else (*PHONETIC_VOICES, "ja")):
                 raise ValueError("Idioma de voz não suportado.")
             if not isinstance(text, str) or not text.strip() or len(text.encode("utf-8")) > 20_000:
                 raise ValueError("Informe um texto de até 20.000 bytes para ouvir.")
+            if operation == "pronunciation":
+                if language == "ja":
+                    try:
+                        import pyopenjtalk
+                    except ImportError as error:
+                        raise RuntimeError(
+                            "Instale a voz japonesa nas configurações para gerar romaji offline."
+                        ) from error
+                    result = {"pronunciation": pyopenjtalk.g2p(text, kana=True), "format": "kana"}
+                else:
+                    if phonemizer is None:
+                        from piper_tts.phonemize_espeak import ESPEAK_DATA_DIR, EspeakPhonemizer
+                        phonemizer = EspeakPhonemizer(ESPEAK_DATA_DIR)
+                    parts = phonemizer.phonemize(PHONETIC_VOICES[language], text)
+                    result = {"pronunciation": " ".join("".join(part).strip() for part in parts).strip(), "format": "ipa"}
+                print(json.dumps(result), file=output, flush=True)
+                continue
             model, config = model_paths(root, language)
             if not model.is_file() or not config.is_file():
                 raise ValueError(f"Voz {language.upper()} não instalada. Instale-a nas configurações.")

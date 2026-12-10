@@ -31,6 +31,14 @@ está em execução e conserva até duas vozes carregadas em memória. A primeir
 reprodução de cada voz pode demorar mais; ao instalar ou remover uma voz, o
 motor é reiniciado para liberar os arquivos.
 
+Para traduções de até três palavras, o aplicativo também pode mostrar a
+pronúncia escrita offline: IPA para português, inglês, espanhol, francês,
+alemão e italiano, e romaji para japonês. O IPA usa o eSpeak incluído no
+ambiente Piper. Para japonês, o OpenJTalk fornece a leitura e o WanaKana
+(MIT) converte kana para romaji. É necessário instalar pelo menos uma voz
+offline para criar o ambiente Piper e, para romaji, a voz japonesa para
+instalar o OpenJTalk. O recurso não faz chamadas adicionais ao Google.
+
 O Piper 1.9.0 é GPL-3.0-or-later. Cada voz tem termos próprios: a voz japonesa
 Hi-Fi Captain usa uma base de dados CC BY-NC-SA 4.0; confira as respectivas
 licenças antes de distribuir ou usar comercialmente. Consulte os cartões de

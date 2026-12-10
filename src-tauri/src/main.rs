@@ -62,8 +62,8 @@ impl PiperWorker {
         Ok(Self { child, input, output })
     }
 
-    fn synthesize(&mut self, language: &str, text: &str) -> Result<String, String> {
-        let request = json!({ "language": language, "text": text });
+    fn request(&mut self, operation: &str, language: &str, text: &str) -> Result<String, String> {
+        let request = json!({ "operation": operation, "language": language, "text": text });
         writeln!(self.input, "{request}")
             .and_then(|_| self.input.flush())
             .map_err(|error| format!("Não foi possível enviar o texto ao Piper: {error}"))?;
@@ -77,8 +77,9 @@ impl PiperWorker {
         if let Some(error) = response.get("error").and_then(|value| value.as_str()) {
             return Err(error.to_string());
         }
-        response.get("audio").and_then(|value| value.as_str())
-            .map(str::to_owned).ok_or_else(|| "O motor de voz não retornou áudio.".to_string())
+        let field = if operation == "pronunciation" { "pronunciation" } else { "audio" };
+        response.get(field).and_then(|value| value.as_str())
+            .map(str::to_owned).ok_or_else(|| "O motor de voz não retornou um resultado válido.".to_string())
     }
 }
 
@@ -104,16 +105,21 @@ async fn manage_piper(
         let mut arguments = Vec::new();
         match action.as_str() {
             "list" => arguments.extend(["list", "--json"]),
-            "install" | "remove" | "speak" => {
+            "install" | "remove" | "speak" | "pronunciation" => {
                 let lang = language.as_deref().ok_or("Informe o idioma.")?;
-                if !matches!(lang, "pt" | "en" | "ja") {
+                let supported = if action == "pronunciation" {
+                    matches!(lang, "pt" | "en" | "ja" | "es" | "fr" | "de" | "it")
+                } else {
+                    matches!(lang, "pt" | "en" | "ja")
+                };
+                if !supported {
                     return Err("Idioma de voz não suportado.".into());
                 }
                 arguments.extend([action.as_str(), lang]);
                 if action == "install" {
                     arguments.push("--progress-json");
                 }
-                if action == "speak" {
+                if action == "speak" || action == "pronunciation" {
                     let content = text.as_deref().unwrap_or("");
                     if content.trim().is_empty() || content.len() > 20_000 {
                         return Err("Informe um texto de até 20.000 bytes para ouvir.".into());
@@ -123,7 +129,7 @@ async fn manage_piper(
                     if current.is_none() {
                         *current = Some(PiperWorker::start()?);
                     }
-                    let result = current.as_mut().unwrap().synthesize(lang, content);
+                    let result = current.as_mut().unwrap().request(&action, lang, content);
                     if result.is_err() {
                         *current = None;
                     }

@@ -98,6 +98,36 @@ class VoiceManagerTests(unittest.TestCase):
             self.assertEqual(len(output.getvalue().splitlines()), 5)
             self.assertTrue(all("audio" in json.loads(line) for line in output.getvalue().splitlines()))
 
+    def test_worker_provides_written_pronunciation_without_a_voice_model(self):
+        class FakePhonemizer:
+            def __init__(self, data_dir):
+                pass
+
+            def phonemize(self, language, text):
+                self.asserted = (language, text)
+                return [["θ", "ˈ", "ɔ", "ː", "t"]]
+
+        modules = {
+            "piper_tts": types.SimpleNamespace(PiperVoice=object),
+            "piper_tts.phonemize_espeak": types.SimpleNamespace(
+                ESPEAK_DATA_DIR="test", EspeakPhonemizer=FakePhonemizer,
+            ),
+            "pyopenjtalk": types.SimpleNamespace(g2p=lambda text, kana: "ニホンゴ"),
+        }
+        requests = [
+            {"operation": "pronunciation", "language": "en", "text": "thought"},
+            {"operation": "pronunciation", "language": "ja", "text": "日本語"},
+            {"operation": "pronunciation", "language": "xx", "text": "test"},
+        ]
+        source = io.StringIO("".join(json.dumps(request) + "\n" for request in requests))
+        output = io.StringIO()
+        with tempfile.TemporaryDirectory() as directory, patch.dict(sys.modules, modules):
+            piper_voices.voice_worker(Path(directory), source, output)
+        responses = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertEqual(responses[0]["pronunciation"], "θˈɔːt")
+        self.assertEqual(responses[1]["pronunciation"], "ニホンゴ")
+        self.assertIn("error", responses[2])
+
 
 if __name__ == "__main__":
     unittest.main()

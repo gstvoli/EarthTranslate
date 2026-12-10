@@ -8,6 +8,7 @@ import {
   shortcutFromEvent,
   validateShortcutConfiguration,
 } from "./lib/shortcuts";
+import { formatPronunciation, isShortPronunciationText } from "./lib/pronunciation";
 import {
   defaultSettings,
   providerDefaultEndpoints,
@@ -103,6 +104,9 @@ export default function App() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [text, setText] = useState("");
   const [translation, setTranslation] = useState("");
+  const [pronunciationTarget, setPronunciationTarget] = useState<{ text: string; language: string } | null>(null);
+  const [writtenPronunciation, setWrittenPronunciation] = useState("");
+  const [pronunciationHint, setPronunciationHint] = useState("");
   const [detectedLanguage, setDetectedLanguage] = useState<string>();
   const [alternativeTranslations, setAlternativeTranslations] = useState<string[]>([]);
   const [moreTranslations, setMoreTranslations] = useState<string[]>([]);
@@ -287,6 +291,7 @@ export default function App() {
       setLayout("compact");
       setText("");
       setTranslation("");
+      setPronunciationTarget(null);
       setDetectedLanguage(undefined);
       setAlternativeTranslations([]);
       setMoreTranslations([]);
@@ -302,6 +307,33 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    setWrittenPronunciation("");
+    setPronunciationHint("");
+    if (!pronunciationTarget || !isShortPronunciationText(pronunciationTarget.text, pronunciationTarget.language)) {
+      return () => { active = false; };
+    }
+
+    const { text: targetText, language } = pronunciationTarget;
+    setPronunciationHint("Preparando pronúncia escrita...");
+    void invoke<string>("manage_piper", { action: "pronunciation", language, text: targetText })
+      .then((result) => {
+        if (!active) return;
+        const formatted = formatPronunciation(result, language);
+        setWrittenPronunciation(formatted);
+        setPronunciationHint(formatted ? "" : "Pronúncia escrita indisponível.");
+      })
+      .catch(() => {
+        if (active) {
+          setPronunciationHint(language === "ja"
+            ? "Para ver romaji offline, instale a voz japonesa nas configurações."
+            : "Para ver a pronúncia offline, instale uma voz nas configurações.");
+        }
+      });
+    return () => { active = false; };
+  }, [pronunciationTarget]);
+
   async function translate(event?: FormEvent) {
     event?.preventDefault();
     const content = text.trim();
@@ -310,6 +342,7 @@ export default function App() {
     setIsTranslating(true);
     setError("");
     setCopyFeedback("");
+    setPronunciationTarget(null);
     try {
       const result = await invoke<TranslationResponse>("translate", {
         request: {
@@ -321,6 +354,7 @@ export default function App() {
         },
       });
       setTranslation(result.translatedText);
+      setPronunciationTarget({ text: result.translatedText, language: settings.targetLanguage });
       setDetectedLanguage(result.detectedLanguage);
       setAlternativeTranslations(result.alternativeTranslations);
       setMoreTranslations(result.moreTranslations);
@@ -512,6 +546,8 @@ export default function App() {
           </form>
           <div className="compact-result">
             <output>{error || translation || "A tradução aparecerá aqui."}</output>
+            {writtenPronunciation && <p className="written-pronunciation">{pronunciationTarget?.language === "ja" ? "Romaji" : "Pronúncia"}: {writtenPronunciation}</p>}
+            {!writtenPronunciation && pronunciationHint && <p className="written-pronunciation">{pronunciationHint}</p>}
             {alternativeTranslations.length > 0 && (
               <p className="compact-alternatives">Também: {alternativeTranslations.join(" · ")}</p>
             )}
@@ -580,6 +616,8 @@ export default function App() {
                   <output className="translation-output">
                     {translation || "A tradução aparecerá aqui."}
                   </output>
+                  {writtenPronunciation && <p className="written-pronunciation">{pronunciationTarget?.language === "ja" ? "Romaji" : "Pronúncia"}: {writtenPronunciation}</p>}
+                  {!writtenPronunciation && pronunciationHint && <p className="written-pronunciation">{pronunciationHint}</p>}
                   {alternativeTranslations.length > 0 && (
                     <section className="alternative-translations" aria-label="Outras traduções e expressões">
                       <p>Outras traduções e expressões</p>
