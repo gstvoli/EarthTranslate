@@ -1,10 +1,7 @@
-export type TranslationProvider = "mymemory" | "libretranslate" | "googlecloud";
+import type { Theme } from "./lib/themes";
+import type { PronunciationPreference } from "./lib/pronunciation";
 
-export const providerDefaultEndpoints: Record<TranslationProvider, string> = {
-  mymemory: "https://api.mymemory.translated.net/get",
-  libretranslate: "https://libretranslate.com/translate",
-  googlecloud: "https://translation.googleapis.com/language/translate/v2",
-};
+export type TranslationProvider = "mymemory" | "libretranslate" | "googlecloud";
 
 export type Settings = {
   globalShortcut: string;
@@ -12,10 +9,12 @@ export type Settings = {
   translateShortcut: string;
   copyShortcut: string;
   hideShortcut: string;
+  closeToTray: boolean;
+  theme: Theme;
+  pronunciationLanguage: PronunciationPreference;
   sourceLanguage: string;
   targetLanguage: string;
   provider: TranslationProvider;
-  endpoint: string;
 };
 
 export type TranslationResponse = {
@@ -38,8 +37,10 @@ export const defaultSettings: Settings = {
   translateShortcut: "Ctrl+Enter",
   copyShortcut: "Ctrl+Shift+C",
   hideShortcut: "Escape",
+  closeToTray: true,
+  theme: "earth",
+  pronunciationLanguage: "system",
   sourceLanguage: "auto",
   targetLanguage: "pt",
   provider: "mymemory",
-  endpoint: providerDefaultEndpoints.mymemory,
 };

@@ -6,6 +6,8 @@ use keyring::Entry;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, Size, State};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
@@ -201,6 +203,8 @@ struct NativeSettings {
     global_shortcut: String,
     #[serde(default = "default_quick_translate_shortcut")]
     quick_translate_shortcut: String,
+    #[serde(default = "default_close_to_tray")]
+    close_to_tray: bool,
 }
 
 #[derive(Serialize)]
@@ -219,7 +223,6 @@ struct TranslationRequest {
     source: String,
     target: String,
     provider: String,
-    endpoint: String,
 }
 
 #[derive(Deserialize)]
@@ -289,7 +292,7 @@ fn toggle_main_window(app: &AppHandle) {
         return;
     };
 
-    if window.is_visible().unwrap_or(false) {
+    if window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(false) {
         let _ = window.hide();
     } else {
         open_standard_window(app);
@@ -305,6 +308,7 @@ fn open_standard_window(app: &AppHandle) {
     let _ = window.set_min_size(Some(Size::Logical(LogicalSize::new(700.0, 540.0))));
     let _ = window.set_max_size::<Size>(None);
     let _ = window.set_size(Size::Logical(LogicalSize::new(990.0, 640.0)));
+    let _ = window.unminimize();
     let _ = window.show();
     let _ = window.set_focus();
     let _ = app.emit("earthtranslate:open-standard", ());
@@ -320,6 +324,7 @@ fn open_quick_window(app: &AppHandle) {
     let _ = window.set_max_size(Some(compact_size.clone()));
     let _ = window.set_size(compact_size);
     let _ = window.set_resizable(false);
+    let _ = window.unminimize();
     let _ = window.show();
     let _ = window.set_focus();
     let _ = app.emit("earthtranslate:open-quick", ());
@@ -327,6 +332,10 @@ fn open_quick_window(app: &AppHandle) {
 
 fn default_quick_translate_shortcut() -> String {
     DEFAULT_QUICK_TRANSLATE_SHORTCUT.into()
+}
+
+fn default_close_to_tray() -> bool {
+    true
 }
 
 fn parse_shortcut(value: &str) -> Result<Shortcut, String> {
@@ -353,6 +362,7 @@ fn default_shortcut_settings() -> NativeSettings {
     NativeSettings {
         global_shortcut: DEFAULT_GLOBAL_SHORTCUT.into(),
         quick_translate_shortcut: DEFAULT_QUICK_TRANSLATE_SHORTCUT.into(),
+        close_to_tray: default_close_to_tray(),
     }
 }
 
@@ -534,10 +544,12 @@ fn set_global_shortcuts(
     state: State<AppState>,
     global_shortcut: String,
     quick_translate_shortcut: String,
+    close_to_tray: bool,
 ) -> Result<(), String> {
     let requested_shortcuts = NativeSettings {
         global_shortcut: global_shortcut.trim().to_string(),
         quick_translate_shortcut: quick_translate_shortcut.trim().to_string(),
+        close_to_tray,
     };
     validate_shortcuts(&requested_shortcuts)?;
 
@@ -546,30 +558,34 @@ fn set_global_shortcuts(
         .lock()
         .map_err(|_| "Não foi possível acessar as configurações de atalho.".to_string())?;
 
-    if active_shortcuts
+    let shortcuts_unchanged = active_shortcuts
         .global_shortcut
         .eq_ignore_ascii_case(&requested_shortcuts.global_shortcut)
         && active_shortcuts
             .quick_translate_shortcut
-            .eq_ignore_ascii_case(&requested_shortcuts.quick_translate_shortcut)
-    {
+            .eq_ignore_ascii_case(&requested_shortcuts.quick_translate_shortcut);
+    if shortcuts_unchanged && active_shortcuts.close_to_tray == requested_shortcuts.close_to_tray {
         return Ok(());
     }
 
     let manager = app.global_shortcut();
-    manager
-        .unregister_all()
-        .map_err(|error| format!("Não foi possível atualizar os atalhos: {error}"))?;
+    if !shortcuts_unchanged {
+        manager
+            .unregister_all()
+            .map_err(|error| format!("Não foi possível atualizar os atalhos: {error}"))?;
 
-    if let Err(error) = register_shortcuts(&app, &requested_shortcuts) {
-        let _ = manager.unregister_all();
-        let _ = register_shortcuts(&app, &active_shortcuts);
-        return Err(error);
+        if let Err(error) = register_shortcuts(&app, &requested_shortcuts) {
+            let _ = manager.unregister_all();
+            let _ = register_shortcuts(&app, &active_shortcuts);
+            return Err(error);
+        }
     }
 
     if let Err(error) = save_shortcut_settings(&app, &requested_shortcuts) {
-        let _ = manager.unregister_all();
-        let _ = register_shortcuts(&app, &active_shortcuts);
+        if !shortcuts_unchanged {
+            let _ = manager.unregister_all();
+            let _ = register_shortcuts(&app, &active_shortcuts);
+        }
         return Err(error);
     }
 
@@ -611,6 +627,15 @@ fn translation_http_error(error: reqwest::Error, context: &str) -> String {
     }
 }
 
+fn translation_endpoint(provider: &str) -> Result<&'static str, String> {
+    match provider {
+        "mymemory" => Ok("https://api.mymemory.translated.net/get"),
+        "libretranslate" => Ok("https://libretranslate.com/translate"),
+        "googlecloud" => Ok("https://translation.googleapis.com/language/translate/v2"),
+        _ => Err("O provedor de tradução selecionado não é suportado.".into()),
+    }
+}
+
 async fn translate_with_mymemory(
     client: &Client,
     request: &TranslationRequest,
@@ -622,11 +647,7 @@ async fn translate_with_mymemory(
         );
     }
 
-    let endpoint = if request.endpoint.trim().is_empty() {
-        "https://api.mymemory.translated.net/get"
-    } else {
-        request.endpoint.trim()
-    };
+    let endpoint = translation_endpoint("mymemory")?;
     let source = if request.source == "auto" {
         "autodetect"
     } else {
@@ -675,11 +696,7 @@ async fn translate_with_libretranslate(
     state: &AppState,
     request: &TranslationRequest,
 ) -> Result<TranslationResponse, String> {
-    let endpoint = if request.endpoint.trim().is_empty() {
-        "https://libretranslate.com/translate"
-    } else {
-        request.endpoint.trim()
-    };
+    let endpoint = translation_endpoint("libretranslate")?;
     let mut body = json!({
         "q": request.text,
         "source": request.source,
@@ -723,6 +740,30 @@ async fn translate_with_libretranslate(
     })
 }
 
+#[tauri::command]
+fn get_system_locale() -> Result<String, String> {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetUserDefaultLocaleName(locale_name: *mut u16, locale_name_count: i32) -> i32;
+        }
+        // LOCALE_NAME_MAX_LENGTH, incluindo o terminador UTF-16.
+        let mut name = [0u16; 85];
+        // O buffer tem exatamente a capacidade informada à API do Windows.
+        let count = unsafe { GetUserDefaultLocaleName(name.as_mut_ptr(), name.len() as i32) };
+        if count <= 1 || count as usize > name.len() {
+            return Err("Não foi possível ler o idioma/região do Windows.".into());
+        }
+        String::from_utf16(&name[..count as usize - 1])
+            .map_err(|_| "O Windows retornou um idioma inválido.".into())
+    }
+    #[cfg(not(windows))]
+    {
+        Err("Use o idioma informado pelo navegador nesta plataforma.".into())
+    }
+}
+
 async fn translate_with_google_cloud(
     state: &AppState,
     request: &TranslationRequest,
@@ -731,11 +772,7 @@ async fn translate_with_google_cloud(
         "Cadastre uma chave do Google Cloud Translation nas configurações antes de traduzir."
             .to_string()
     })?;
-    let endpoint = if request.endpoint.trim().is_empty() {
-        "https://translation.googleapis.com/language/translate/v2"
-    } else {
-        request.endpoint.trim()
-    };
+    let endpoint = translation_endpoint("googlecloud")?;
     let mut body = json!({
         "q": request.text,
         "target": request.target,
@@ -821,7 +858,10 @@ fn main() {
             let shortcuts = if validate_shortcuts(&saved_shortcuts).is_ok() {
                 saved_shortcuts
             } else {
-                default_shortcut_settings()
+                NativeSettings {
+                    close_to_tray: saved_shortcuts.close_to_tray,
+                    ..default_shortcut_settings()
+                }
             };
             register_shortcuts(app.handle(), &shortcuts).map_err(std::io::Error::other)?;
             app.manage(AppState {
@@ -831,10 +871,60 @@ fn main() {
                 voice_operation: Arc::new(Mutex::new(())),
                 voice_worker: Arc::new(Mutex::new(None)),
             });
+            let open = MenuItem::with_id(app, "open", "Abrir", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&open, &quit])?;
+            let icon = app.default_window_icon().cloned()
+                .ok_or_else(|| std::io::Error::other("Ícone do aplicativo não encontrado."))?;
+            TrayIconBuilder::new()
+                .icon(icon)
+                .tooltip("EarthTranslate")
+                .menu(&menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id().as_ref() {
+                    "open" => open_standard_window(app),
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event {
+                        open_standard_window(tray.app_handle());
+                    }
+                })
+                .build(app)?;
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if window.label() != "main" {
+                return;
+            }
+            match event {
+                tauri::WindowEvent::CloseRequested { api, .. } => {
+                    let close_to_tray = window.state::<AppState>().shortcuts.lock()
+                        .map(|settings| settings.close_to_tray)
+                        .unwrap_or(true);
+                    api.prevent_close();
+                    if close_to_tray {
+                        let _ = window.hide();
+                    } else {
+                        window.app_handle().exit(0);
+                    }
+                }
+                tauri::WindowEvent::Resized(_) => {
+                    if window.is_minimized().unwrap_or(false) {
+                        let _ = window.hide();
+                    }
+                }
+                _ => {}
+            }
         })
         .invoke_handler(tauri::generate_handler![
             get_app_metadata,
+            get_system_locale,
             get_shortcut_settings,
             set_global_shortcuts,
             save_translation_api_key,
@@ -845,4 +935,57 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("erro ao executar EarthTranslate");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn provider_endpoints_are_automatic() {
+        assert_eq!(translation_endpoint("mymemory").unwrap(), "https://api.mymemory.translated.net/get");
+        assert_eq!(translation_endpoint("libretranslate").unwrap(), "https://libretranslate.com/translate");
+        assert_eq!(translation_endpoint("googlecloud").unwrap(), "https://translation.googleapis.com/language/translate/v2");
+        assert!(translation_endpoint("unknown").is_err());
+    }
+
+    #[test]
+    fn translation_requests_do_not_require_or_override_endpoints() {
+        let request: TranslationRequest = serde_json::from_value(json!({
+            "text": "hello", "source": "en", "target": "pt", "provider": "googlecloud",
+        })).unwrap();
+        assert_eq!(translation_endpoint(&request.provider).unwrap(), "https://translation.googleapis.com/language/translate/v2");
+        let legacy: TranslationRequest = serde_json::from_value(json!({
+            "text": "hello", "source": "en", "target": "pt", "provider": "googlecloud",
+            "endpoint": "https://example.com/legacy",
+        })).unwrap();
+        assert_eq!(translation_endpoint(&legacy.provider).unwrap(), translation_endpoint(&request.provider).unwrap());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn reads_windows_user_locale() {
+        let locale = get_system_locale().expect("Idioma/região do Windows");
+        assert!(!locale.is_empty());
+        assert!(!locale.contains('\0'));
+        assert!(locale.is_ascii());
+    }
+
+    #[test]
+    fn old_settings_default_to_close_to_tray() {
+        let settings: NativeSettings = serde_json::from_str(
+            r#"{"globalShortcut":"Ctrl+Alt+T","quickTranslateShortcut":"Ctrl+Alt+Q"}"#,
+        ).unwrap();
+        assert!(settings.close_to_tray);
+    }
+
+    #[test]
+    fn close_preference_survives_serialization() {
+        let mut settings = default_shortcut_settings();
+        settings.close_to_tray = false;
+        let json = serde_json::to_string(&settings).unwrap();
+        let restored: NativeSettings = serde_json::from_str(&json).unwrap();
+        assert!(!restored.close_to_tray);
+        assert_eq!(restored.global_shortcut, settings.global_shortcut);
+    }
 }

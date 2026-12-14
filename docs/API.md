@@ -1,6 +1,10 @@
 # Integração de tradução
 
 O EarthTranslate usa o provedor configurado na tela de configurações.
+Os endpoints são selecionados automaticamente no backend pelo provedor; a
+interface não solicita nem envia um endpoint personalizado. Valores antigos
+salvos nas preferências são ignorados. O campo de chave de API aparece apenas
+para LibreTranslate e Google Cloud Translation, não para MyMemory.
 O aplicativo reutiliza conexões HTTP entre traduções. Cada chamada tem um
 limite de 5 segundos para estabelecer a conexão e de 15 segundos no total.
 

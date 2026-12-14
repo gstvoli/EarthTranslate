@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { formatPronunciation, isShortPronunciationText } from "./pronunciation";
+import {
+  formatPronunciation,
+  getSourcePronunciationTarget,
+  isShortPronunciationText,
+  normalizePronunciationPreference,
+  pronunciationLanguages,
+  resolvePronunciationLanguage,
+} from "./pronunciation";
 
 describe("pronúncia escrita", () => {
   it("aceita palavras e frases de até três palavras", () => {
@@ -10,10 +17,70 @@ describe("pronúncia escrita", () => {
     expect(isShortPronunciationText("x".repeat(121), "en")).toBe(false);
   });
 
-  it("identifica texto japonês e converte a leitura kana em romaji", () => {
+  it("usa grafia aproximada, sem barras ou símbolos IPA", () => {
+    expect(formatPronunciation("/sˈɛɾəl ðə ɹˈʌbəl/", "en", "pt")).toBe("SÉ-ral da RÂ-bal");
+    expect(formatPronunciation("θˈɔːt", "en", "pt")).toBe("TÓT");
+    expect(formatPronunciation("θˈɔːt", "en", "en")).toBe("THAWT");
+    expect(formatPronunciation("həlˈoʊ", "en", "pt")).toBe("ra-LÔU");
+    expect(formatPronunciation("həlˈoʊ", "en", "en")).toBe("huh-LOH");
+    expect(formatPronunciation("", "en", "pt")).toBe("");
+    expect(formatPronunciation("☃", "en", "pt")).toBe("");
+  });
+
+  it("adapta a leitura japonesa para o idioma do usuário", () => {
     expect(isShortPronunciationText("こんにちは", "ja")).toBe(true);
-    expect(formatPronunciation("コンニチワ", "ja")).toBe("konnichiwa");
-    expect(formatPronunciation("ニホンゴ", "ja")).toBe("nihongo");
-    expect(formatPronunciation("θˈɔːt", "en")).toBe("/θˈɔːt/");
+    expect(formatPronunciation("コンニチワ", "ja", "pt")).toBe("kôn-ni-tchi-ua");
+    expect(formatPronunciation("ニホンゴ", "ja", "pt")).toBe("ni-rôn-gô");
+    expect(formatPronunciation("ニホンゴ", "ja", "en")).toBe("nee-hohn-goh");
+    expect(formatPronunciation("ニホンゴ", "ja", "ja")).toBe("ニホンゴ");
+    expect(formatPronunciation("θˈɔːt", "en", "ja")).toBe("ソート");
+  });
+
+  it("seleciona o idioma/região do Windows ou a preferência explícita", () => {
+    expect(resolvePronunciationLanguage("system", "pt-BR")).toBe("pt");
+    expect(resolvePronunciationLanguage("system", "de-DE")).toBe("de");
+    expect(resolvePronunciationLanguage("en", "pt-BR")).toBe("en");
+    expect(resolvePronunciationLanguage("system", "zh-CN")).toBe("en");
+    expect(normalizePronunciationPreference(undefined)).toBe("system");
+    expect(normalizePronunciationPreference("invalid")).toBe("system");
+    expect(normalizePronunciationPreference("PT_br")).toBe("pt");
+  });
+
+  it("gera leitura do texto original, com ou sem tradução", () => {
+    expect(getSourcePronunciationTarget(" thought ", "en")).toEqual({ text: "thought", language: "en" });
+    expect(getSourcePronunciationTarget("thought", "auto")).toBeNull();
+    expect(getSourcePronunciationTarget("thought", "auto", { text: "thought", language: "en-US" }))
+      .toEqual({ text: "thought", language: "en" });
+    // Uma resposta antiga não pode aplicar o idioma detectado a um texto novo.
+    expect(getSourcePronunciationTarget("hello", "auto", { text: "thought", language: "en" })).toBeNull();
+    expect(getSourcePronunciationTarget("this is four words", "en")).toBeNull();
+    expect(getSourcePronunciationTarget("hello", "xx")).toBeNull();
+  });
+
+  it("oferece leituras sem IPA nos sete perfis de idioma", () => {
+    for (const { value: language } of pronunciationLanguages) {
+      const result = formatPronunciation("həlˈoʊ wˈɜːld", "en", language);
+      expect(result).not.toBe("");
+      expect(result).not.toMatch(/[əɜɪʊʌθðˈː/]/u);
+    }
+  });
+
+  it("converte fonemas reais do eSpeak, inclusive Unicode decomposto", () => {
+    const samples = [
+      ["pt", "olˈa mˈũndʊ"],
+      ["es", "aðjˈos"],
+      ["fr", "bɔ̃ʒˈuʁ"],
+      ["de", "ɪç lˈiːbə dˈɪç"],
+      ["it", "ɡɾˈatsje"],
+    ];
+    for (const [source, ipa] of samples) {
+      for (const { value: reading } of pronunciationLanguages) {
+        const result = formatPronunciation(ipa, source, reading);
+        expect(result, `${source} → ${reading}`).not.toBe("");
+        expect(result).not.toMatch(/[əɜɪʊʌθðˈːɡɾʒʁ/]/u);
+      }
+    }
+    expect(formatPronunciation("θˈɔːt ☃", "en", "pt")).toBe("");
+    expect(formatPronunciation("ˈbʌtn̩", "en", "pt")).not.toBe("");
   });
 });

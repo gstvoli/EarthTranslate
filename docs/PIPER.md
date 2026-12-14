@@ -31,13 +31,28 @@ está em execução e conserva até duas vozes carregadas em memória. A primeir
 reprodução de cada voz pode demorar mais; ao instalar ou remover uma voz, o
 motor é reiniciado para liberar os arquivos.
 
-Para traduções de até três palavras, o aplicativo também pode mostrar a
-pronúncia escrita offline: IPA para português, inglês, espanhol, francês,
-alemão e italiano, e romaji para japonês. O IPA usa o eSpeak incluído no
-ambiente Piper. Para japonês, o OpenJTalk fornece a leitura e o WanaKana
-(MIT) converte kana para romaji. É necessário instalar pelo menos uma voz
-offline para criar o ambiente Piper e, para romaji, a voz japonesa para
-instalar o OpenJTalk. O recurso não faz chamadas adicionais ao Google.
+Para textos de entrada de até três palavras, o aplicativo mostra uma leitura
+aproximada abaixo do **texto original**, nos modos padrão e compacto, nunca
+abaixo da tradução. Em **Configurações → Seu idioma para a pronúncia escrita**,
+escolha o idioma de quem está lendo: português, inglês, espanhol, francês,
+alemão, italiano ou japonês (katakana). O padrão lê o idioma/região do Windows;
+quando não houver perfil correspondente, usa inglês, indicado na configuração.
+A preferência é salva e não altera os idiomas de entrada ou saída da tradução.
+
+O IPA do eSpeak/Piper é usado apenas internamente e convertido por regras
+fonéticas em grafias familiares. Sílabas tônicas aparecem em maiúsculas. É
+uma aproximação: sons sem equivalente no idioma do usuário não são preservados
+exatamente; use o áudio para conferir. Símbolos não reconhecidos resultam em
+leitura indisponível, em vez de exibir IPA ou uma conversão parcial.
+Para japonês, o OpenJTalk fornece a leitura kana; o WanaKana (MIT) auxilia
+na adaptação para os demais idiomas.
+
+É necessário instalar pelo menos uma voz offline para criar o ambiente Piper
+e, para japonês, a voz japonesa para instalar o OpenJTalk. Com o idioma de
+entrada explícito, a leitura funciona offline após uma pausa na digitação,
+sem precisar traduzir. Em **Detectar idioma**, é preciso traduzir primeiro
+para obter o idioma de origem do provedor. Editar o texto invalida a detecção
+anterior. O recurso de pronúncia não faz chamadas adicionais ao Google.
 
 O Piper 1.9.0 é GPL-3.0-or-later. Cada voz tem termos próprios: a voz japonesa
 Hi-Fi Captain usa uma base de dados CC BY-NC-SA 4.0; confira as respectivas

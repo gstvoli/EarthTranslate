@@ -33,6 +33,17 @@ Consulte [docs/API.md](docs/API.md) para o contrato de chamada ao serviço de tr
 
 A edição instalada no Windows verifica e instala atualizações assinadas do GitHub na inicialização. Consulte [docs/ATUALIZACOES.md](docs/ATUALIZACOES.md) para o processo de publicação e as diferenças da versão portátil.
 
+A abertura exibe uma animação de carregamento no tema salvo, antes de carregar
+a interface React. O fundo nativo também é escuro para evitar o flash branco
+do WebView. A interface é revelada após a primeira renderização, sem espera
+artificial por rede ou vozes; falhas de inicialização oferecem **Tentar novamente**.
+
+Botões e listas têm transições curtas, e a tradução exibe um indicador animado
+enquanto aguarda o provedor. Salvar as preferências mostra **Configurações salvas.**
+por cinco segundos, com opção de fechar. As animações respeitam a preferência
+de movimento reduzido do sistema; WebViews antigos mantêm os seletores nativos
+convencionais quando não suportam a personalização das listas.
+
 ### Pacote portátil
 
 Para gerar uma versão sem instalador, execute:
@@ -59,11 +70,24 @@ O atalho global deverá ser configurável e detectar conflitos com o sistema ou 
 
 A tela de configurações permitirá:
 
+- Escolher se fechar a janela mantém o app na bandeja do Windows ou encerra o app.
+- Definir seu idioma de leitura para a pronúncia aproximada do texto original
+  (por padrão, idioma/região do Windows).
 - Alterar o atalho global de mostrar/ocultar a aplicação.
 - Definir atalhos internos para traduzir, copiar o resultado e ocultar a janela.
 - Validar combinações inválidas ou já utilizadas.
 - Restaurar os atalhos padrão.
 - Escolher idiomas padrão e o provedor de tradução.
+
+Os idiomas de entrada e saída não ficam iguais: escolher uma entrada igual à
+saída avança a saída; escolher uma saída igual à entrada recua a entrada.
+A regra vale nos dois modos e nas configurações. Na entrada, a opção anterior
+a Português é **Detectar idioma**; na saída, após Japonês a lista volta a Português.
+
+Minimizar mantém o aplicativo na bandeja do Windows. Clique no ícone para abrir
+novamente ou clique com o botão direito e escolha **Sair** para encerrá-lo. O
+Windows pode colocar o ícone na área de ícones ocultos, acessível pela seta da
+barra de tarefas.
 
 ## Estrutura planejada
 

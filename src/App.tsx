@@ -8,10 +8,25 @@ import {
   shortcutFromEvent,
   validateShortcutConfiguration,
 } from "./lib/shortcuts";
-import { formatPronunciation, isShortPronunciationText } from "./lib/pronunciation";
+import {
+  formatPronunciation,
+  getSourcePronunciationTarget,
+  isShortPronunciationText,
+  pronunciationLanguages,
+  resolvePronunciationLanguage,
+  type PronunciationPreference,
+  type SourceDetection,
+} from "./lib/pronunciation";
+import { themes, type Theme } from "./lib/themes";
+import { parseSettings } from "./lib/settings";
+import { providerRequiresApiKey } from "./lib/providers";
+import { languageOptions, selectTranslationLanguage, type LanguageField } from "./lib/languages";
+import { signalStartupReadyAfterPaint, startupReadyEvent } from "./lib/startup";
+import { ProviderSettingsFields } from "./components/ProviderSettingsFields";
+import { SettingsInfo } from "./components/SettingsInfo";
+import { BusyLabel, StatusToast, TranslationLoading } from "./components/Feedback";
 import {
   defaultSettings,
-  providerDefaultEndpoints,
   Settings,
   AppMetadata,
   TranslationProvider,
@@ -35,28 +50,10 @@ const voices: { language: VoiceLanguage; label: string; size: string }[] = [
 ];
 const updateCheckTimeout = 4_000;
 const updateDownloadTimeout = 30_000;
-const languageOptions = [
-  { value: "pt", label: "Português", shortLabel: "PT" },
-  { value: "en", label: "Inglês", shortLabel: "EN" },
-  { value: "es", label: "Espanhol", shortLabel: "ES" },
-  { value: "fr", label: "Francês", shortLabel: "FR" },
-  { value: "de", label: "Alemão", shortLabel: "DE" },
-  { value: "it", label: "Italiano", shortLabel: "IT" },
-  { value: "ja", label: "Japonês", shortLabel: "JA" },
-];
 
 function loadSettings(): Settings {
   try {
-    const storedSettings = JSON.parse(localStorage.getItem(settingsKey) ?? "{}") as Partial<Settings>;
-    if (!storedSettings.provider) {
-      return {
-        ...defaultSettings,
-        ...storedSettings,
-        provider: "mymemory",
-        endpoint: providerDefaultEndpoints.mymemory,
-      };
-    }
-    return { ...defaultSettings, ...storedSettings };
+    return parseSettings(localStorage.getItem(settingsKey));
   } catch {
     return defaultSettings;
   }
@@ -104,15 +101,28 @@ export default function App() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [text, setText] = useState("");
   const [translation, setTranslation] = useState("");
-  const [pronunciationTarget, setPronunciationTarget] = useState<{ text: string; language: string } | null>(null);
-  const [writtenPronunciation, setWrittenPronunciation] = useState("");
-  const [pronunciationHint, setPronunciationHint] = useState("");
-  const [detectedLanguage, setDetectedLanguage] = useState<string>();
+  const [translationRevision, setTranslationRevision] = useState(0);
+  const [systemLocale, setSystemLocale] = useState(() => navigator.language || "en");
+  const [pronunciation, setPronunciation] = useState({ key: "", value: "", hint: "" });
+  const [pronunciationRevision, setPronunciationRevision] = useState(0);
+  const [detectedSource, setDetectedSource] = useState<SourceDetection>();
+  const detectedLanguage = detectedSource?.text === text.trim() ? detectedSource.language : undefined;
+  const readingLanguage = resolvePronunciationLanguage(settings.pronunciationLanguage, systemLocale);
+  const readingLanguageLabel = pronunciationLanguages.find((language) => language.value === readingLanguage)!.label;
+  const pronunciationTarget = getSourcePronunciationTarget(text, settings.sourceLanguage, detectedSource);
+  const pronunciationKey = JSON.stringify([
+    text.trim(),
+    settings.sourceLanguage === "auto" ? detectedLanguage ?? "auto" : settings.sourceLanguage,
+    readingLanguage,
+  ]);
+  const writtenPronunciation = pronunciation.key === pronunciationKey ? pronunciation.value : "";
+  const pronunciationHint = pronunciation.key === pronunciationKey ? pronunciation.hint : "";
   const [alternativeTranslations, setAlternativeTranslations] = useState<string[]>([]);
   const [moreTranslations, setMoreTranslations] = useState<string[]>([]);
   const [isTranslating, setIsTranslating] = useState(false);
   const [error, setError] = useState("");
   const [copyFeedback, setCopyFeedback] = useState("");
+  const [savedSettingsNotice, setSavedSettingsNotice] = useState<{ message: string } | null>(null);
   const [layout, setLayout] = useState<Layout>("standard");
   const [appMetadata, setAppMetadata] = useState<AppMetadata>();
   const [startupUpdate, setStartupUpdate] = useState<{
@@ -123,8 +133,24 @@ export default function App() {
   const textAreaRef = useRef<HTMLTextAreaElement>(null);
   const quickInputRef = useRef<HTMLInputElement>(null);
 
+  useEffect(signalStartupReadyAfterPaint, []);
+
   useEffect(() => {
-    void invoke<Pick<Settings, "globalShortcut" | "quickTranslateShortcut">>("get_shortcut_settings")
+    if (!savedSettingsNotice) return;
+    const timer = window.setTimeout(() => setSavedSettingsNotice(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [savedSettingsNotice]);
+
+  useEffect(() => {
+    let active = true;
+    void invoke<string>("get_system_locale").then((locale) => {
+      if (active) setSystemLocale(locale);
+    }).catch(() => { /* WebView/navegador já fornece um idioma de contingência. */ });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    void invoke<Pick<Settings, "globalShortcut" | "quickTranslateShortcut" | "closeToTray">>("get_shortcut_settings")
       .then((shortcuts) => {
         setSettings((current) => ({ ...current, ...shortcuts }));
       })
@@ -134,7 +160,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!showSettings || draftSettings.provider === "mymemory") {
+    if (!showSettings || !providerRequiresApiKey(draftSettings.provider)) {
       setHasSavedApiKey(false);
       return;
     }
@@ -189,6 +215,7 @@ export default function App() {
     try {
       await invoke("manage_piper", { action, language });
       await refreshVoices();
+      setPronunciationRevision((revision) => revision + 1);
       setVoiceMessage(action === "install" ? "Voz instalada." : "Voz removida.");
     } catch (reason) {
       setVoiceMessage(String(reason));
@@ -282,8 +309,12 @@ export default function App() {
       }
     };
     window.addEventListener("focus", focusInput);
+    window.addEventListener(startupReadyEvent, focusInput);
     focusInput();
-    return () => window.removeEventListener("focus", focusInput);
+    return () => {
+      window.removeEventListener("focus", focusInput);
+      window.removeEventListener(startupReadyEvent, focusInput);
+    };
   }, [layout, startupUpdate === null]);
 
   useEffect(() => {
@@ -291,8 +322,7 @@ export default function App() {
       setLayout("compact");
       setText("");
       setTranslation("");
-      setPronunciationTarget(null);
-      setDetectedLanguage(undefined);
+      setDetectedSource(undefined);
       setAlternativeTranslations([]);
       setMoreTranslations([]);
       setError("");
@@ -309,30 +339,45 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
-    setWrittenPronunciation("");
-    setPronunciationHint("");
-    if (!pronunciationTarget || !isShortPronunciationText(pronunciationTarget.text, pronunciationTarget.language)) {
+    const key = pronunciationKey;
+    setPronunciation({ key, value: "", hint: "" });
+    if (!pronunciationTarget) {
+      if (settings.sourceLanguage === "auto" && isShortPronunciationText(text, detectedLanguage ?? "en")) {
+        setPronunciation({
+          key, value: "",
+          hint: "Selecione o idioma de entrada ou traduza para detectar o idioma e mostrar a pronúncia.",
+        });
+      }
       return () => { active = false; };
     }
 
-    const { text: targetText, language } = pronunciationTarget;
-    setPronunciationHint("Preparando pronúncia escrita...");
-    void invoke<string>("manage_piper", { action: "pronunciation", language, text: targetText })
-      .then((result) => {
-        if (!active) return;
-        const formatted = formatPronunciation(result, language);
-        setWrittenPronunciation(formatted);
-        setPronunciationHint(formatted ? "" : "Pronúncia escrita indisponível.");
-      })
-      .catch(() => {
-        if (active) {
-          setPronunciationHint(language === "ja"
-            ? "Para ver romaji offline, instale a voz japonesa nas configurações."
-            : "Para ver a pronúncia offline, instale uma voz nas configurações.");
-        }
-      });
-    return () => { active = false; };
-  }, [pronunciationTarget]);
+    const { text: sourceText, language } = pronunciationTarget;
+    // Esperar uma pausa na digitação; não enviar cada tecla ao processo Piper.
+    const timer = window.setTimeout(() => {
+      setPronunciation({ key, value: "", hint: "Preparando pronúncia aproximada..." });
+      void invoke<string>("manage_piper", { action: "pronunciation", language, text: sourceText })
+        .then((result) => {
+          if (!active) return;
+          const formatted = formatPronunciation(result, language, readingLanguage);
+          setPronunciation({ key, value: formatted, hint: formatted ? "" : "Pronúncia aproximada indisponível para este texto." });
+        })
+        .catch((reason) => {
+          if (!active) return;
+          const message = String(reason);
+          const missingRuntime = message.includes("Instale uma voz Piper");
+          const missingJapanese = message.includes("Instale a voz japonesa");
+          setPronunciation({
+            key, value: "",
+            hint: missingRuntime || missingJapanese
+              ? language === "ja"
+                ? "Para ver a pronúncia offline, instale a voz japonesa nas configurações."
+                : "Para ver a pronúncia offline, instale uma voz nas configurações."
+              : "Não foi possível gerar a pronúncia aproximada. Tente novamente ou confira as vozes nas configurações.",
+          });
+        });
+    }, 350);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [pronunciationKey, pronunciationRevision]);
 
   async function translate(event?: FormEvent) {
     event?.preventDefault();
@@ -342,7 +387,6 @@ export default function App() {
     setIsTranslating(true);
     setError("");
     setCopyFeedback("");
-    setPronunciationTarget(null);
     try {
       const result = await invoke<TranslationResponse>("translate", {
         request: {
@@ -350,12 +394,11 @@ export default function App() {
           source: settings.sourceLanguage,
           target: settings.targetLanguage,
           provider: settings.provider,
-          endpoint: settings.endpoint,
         },
       });
       setTranslation(result.translatedText);
-      setPronunciationTarget({ text: result.translatedText, language: settings.targetLanguage });
-      setDetectedLanguage(result.detectedLanguage);
+      setTranslationRevision((revision) => revision + 1);
+      setDetectedSource(result.detectedLanguage ? { text: content, language: result.detectedLanguage } : undefined);
       setAlternativeTranslations(result.alternativeTranslations);
       setMoreTranslations(result.moreTranslations);
     } catch (reason) {
@@ -366,7 +409,7 @@ export default function App() {
   }
 
   async function copyTranslation() {
-    if (!translation) return;
+    if (!translation || isTranslating) return;
     await navigator.clipboard.writeText(translation);
     setCopyFeedback("Tradução copiada.");
   }
@@ -376,6 +419,7 @@ export default function App() {
   }
 
   async function saveSettings() {
+    setSavedSettingsNotice(null);
     const shortcuts = [
       draftSettings.globalShortcut,
       draftSettings.quickTranslateShortcut,
@@ -391,7 +435,7 @@ export default function App() {
 
     let savedApiKey = false;
     try {
-      if (apiKeyInput.trim()) {
+      if (providerRequiresApiKey(draftSettings.provider) && apiKeyInput.trim()) {
         await invoke("save_translation_api_key", {
           provider: draftSettings.provider,
           apiKey: apiKeyInput.trim(),
@@ -402,12 +446,15 @@ export default function App() {
       await invoke("set_global_shortcuts", {
         globalShortcut: draftSettings.globalShortcut,
         quickTranslateShortcut: draftSettings.quickTranslateShortcut,
+        closeToTray: draftSettings.closeToTray,
       });
       localStorage.setItem(settingsKey, JSON.stringify(draftSettings));
+      if (draftSettings.sourceLanguage !== settings.sourceLanguage) setDetectedSource(undefined);
       setSettings(draftSettings);
       setApiKeyInput("");
       setShowSettings(false);
       setError("");
+      setSavedSettingsNotice({ message: "Configurações salvas." });
     } catch (reason) {
       const prefix = savedApiKey
         ? "A chave foi salva no Windows, mas as demais configurações não puderam ser aplicadas"
@@ -417,23 +464,28 @@ export default function App() {
   }
 
   function updateTargetLanguage(targetLanguage: string) {
-    const nextSettings = { ...settings, targetLanguage };
+    const nextSettings = { ...settings, ...selectTranslationLanguage(settings, "target", targetLanguage) };
+    if (nextSettings.sourceLanguage !== settings.sourceLanguage) setDetectedSource(undefined);
     setSettings(nextSettings);
     localStorage.setItem(settingsKey, JSON.stringify(nextSettings));
   }
 
   function updateSourceLanguage(sourceLanguage: string) {
-    const nextSettings = { ...settings, sourceLanguage };
+    setDetectedSource(undefined);
+    const nextSettings = { ...settings, ...selectTranslationLanguage(settings, "source", sourceLanguage) };
     setSettings(nextSettings);
     localStorage.setItem(settingsKey, JSON.stringify(nextSettings));
   }
 
+  function updateDraftLanguage(field: LanguageField, value: string) {
+    setDraftSettings((current) => ({ ...current, ...selectTranslationLanguage(current, field, value) }));
+  }
+
   function updateProvider(provider: TranslationProvider) {
-    setDraftSettings({
-      ...draftSettings,
-      provider,
-      endpoint: providerDefaultEndpoints[provider],
-    });
+    // Nunca reaproveitar uma chave digitada para outro provedor.
+    setApiKeyInput("");
+    setHasSavedApiKey(false);
+    setDraftSettings({ ...draftSettings, provider });
   }
 
   function handleEditorKeyDown(event: KeyboardEvent<HTMLTextAreaElement | HTMLInputElement>) {
@@ -449,6 +501,9 @@ export default function App() {
 
   useEffect(() => {
     const handler = (event: globalThis.KeyboardEvent) => {
+      // Escape e as setas devem continuar controlando apenas a lista nativa aberta.
+      const select = event.target instanceof Element ? event.target.closest("select") : null;
+      if (select && CSS.supports("selector(select:open)") && select.matches(":open")) return;
       const keyboardEvent = event as unknown as KeyboardEvent;
       if (matchesShortcut(keyboardEvent, settings.copyShortcut) && translation) {
         event.preventDefault();
@@ -464,6 +519,7 @@ export default function App() {
   });
 
   function openSettings() {
+    setSavedSettingsNotice(null);
     setDraftSettings(settings);
     setApiKeyInput("");
     setShowSettings(true);
@@ -484,15 +540,23 @@ export default function App() {
     }
   }
 
+  const pronunciationLine = (writtenPronunciation || pronunciationHint) && (
+    <p className="written-pronunciation" role="status" title="Leitura aproximada, não exata. Sílabas tônicas em maiúsculas. Sons sem equivalente no seu idioma são aproximados; confirme pelo áudio.">
+      {writtenPronunciation
+        ? <>Pronúncia aproximada ({readingLanguageLabel}): <span lang={readingLanguage}>{writtenPronunciation}</span></>
+        : pronunciationHint}
+    </p>
+  );
+
   return (
-    <div className="app-frame">
+    <div className="app-frame" data-theme={showSettings ? draftSettings.theme : settings.theme}>
       <header className="window-titlebar">
         <div className="window-title" data-tauri-drag-region onMouseDown={startWindowDrag} onDoubleClick={() => void toggleWindowMaximize()}>
           <span className="window-mark" data-tauri-drag-region>ET</span>
           <span data-tauri-drag-region>EarthTranslate</span>
         </div>
         <div className="window-controls">
-          <button type="button" aria-label="Minimizar" onClick={() => void getCurrentWindow().minimize()}>−</button>
+          <button type="button" aria-label="Minimizar para a bandeja" onClick={() => void hideApplication()}>−</button>
           {layout !== "compact" && (
             <button type="button" aria-label="Maximizar ou restaurar" onClick={() => void toggleWindowMaximize()}>□</button>
           )}
@@ -502,6 +566,8 @@ export default function App() {
       <main className={`app-shell ${layout === "compact" ? "compact-mode" : ""}`}>
       {startupUpdate ? (
         <section className="startup-update" aria-label="Atualização do EarthTranslate">
+          <div className="startup-brand" aria-hidden="true">ET</div>
+          <strong>EarthTranslate</strong>
           <p role="status">{startupUpdate.message}</p>
           {!startupUpdate.installing && (
             <button className="link-button" type="button" onClick={() => {
@@ -534,27 +600,30 @@ export default function App() {
               <input
                 ref={quickInputRef}
                 value={text}
-                onChange={(event) => { setText(event.target.value); setDetectedLanguage(undefined); }}
+                onChange={(event) => { setText(event.target.value); setDetectedSource(undefined); }}
                 onKeyDown={handleEditorKeyDown}
                 placeholder="Palavra ou frase..."
                 aria-label="Texto para traduzir"
               />
-              <button className="primary-button" type="submit" disabled={!text.trim() || isTranslating}>
-                {isTranslating ? "..." : "Traduzir"}
+              <button className="primary-button" type="submit" disabled={!text.trim() || isTranslating} aria-busy={isTranslating}>
+                {isTranslating ? <BusyLabel>Traduzindo...</BusyLabel> : "Traduzir"}
               </button>
             </div>
+            {pronunciationLine}
           </form>
           <div className="compact-result">
-            <output>{error || translation || "A tradução aparecerá aqui."}</output>
-            {writtenPronunciation && <p className="written-pronunciation">{pronunciationTarget?.language === "ja" ? "Romaji" : "Pronúncia"}: {writtenPronunciation}</p>}
-            {!writtenPronunciation && pronunciationHint && <p className="written-pronunciation">{pronunciationHint}</p>}
-            {alternativeTranslations.length > 0 && (
-              <p className="compact-alternatives">Também: {alternativeTranslations.join(" · ")}</p>
-            )}
-            {translation && (
-              <div className="voice-actions">
-                <button className="text-button" type="button" disabled={!!voiceBusy} onClick={() => void speakText(translation, settings.targetLanguage)}>{playingVoice ? "Parar" : "🔊 Ouvir"}</button>
-                <button className="text-button" type="button" onClick={() => void copyTranslation()}>Copiar</button>
+            {isTranslating ? <TranslationLoading compact /> : (
+              <div className="compact-result-content result-enter" key={translationRevision}>
+                <output>{error || translation || "A tradução aparecerá aqui."}</output>
+                {alternativeTranslations.length > 0 && (
+                  <p className="compact-alternatives">Também: {alternativeTranslations.join(" · ")}</p>
+                )}
+                {translation && (
+                  <div className="voice-actions">
+                    <button className="text-button" type="button" disabled={!!voiceBusy} onClick={() => void speakText(translation, settings.targetLanguage)}>{playingVoice ? "Parar" : "🔊 Ouvir"}</button>
+                    <button className="text-button" type="button" onClick={() => void copyTranslation()}>Copiar</button>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -586,16 +655,17 @@ export default function App() {
                 id="source-text"
                 ref={textAreaRef}
                 value={text}
-                onChange={(event) => { setText(event.target.value); setDetectedLanguage(undefined); }}
+                onChange={(event) => { setText(event.target.value); setDetectedSource(undefined); }}
                 onKeyDown={handleEditorKeyDown}
                 placeholder="Digite ou cole algo para traduzir..."
                 spellCheck
               />
+              {pronunciationLine}
               <div className="panel-footer">
                 <span>{text.length} caracteres</span>
                 <button className="text-button" type="button" disabled={!text.trim() || !!voiceBusy} onClick={() => void speakText(text, settings.sourceLanguage === "auto" ? detectedLanguage : settings.sourceLanguage)}>{playingVoice ? "Parar" : "🔊 Ouvir"}</button>
-                <button className="primary-button" type="submit" disabled={!text.trim() || isTranslating}>
-                  {isTranslating ? "Traduzindo..." : `Traduzir · ${settings.translateShortcut}`}
+                <button className="primary-button" type="submit" disabled={!text.trim() || isTranslating} aria-busy={isTranslating}>
+                  {isTranslating ? <BusyLabel>Traduzindo...</BusyLabel> : `Traduzir · ${settings.translateShortcut}`}
                 </button>
               </div>
             </section>
@@ -611,39 +681,39 @@ export default function App() {
                   {languageOptions.map((language) => <option key={language.value} value={language.value}>{language.label}</option>)}
                 </select>
               </div>
-              <div className={`translation-details ${moreTranslations.length > 0 ? "has-more" : ""}`}>
-                <div className="translation-main">
-                  <output className="translation-output">
-                    {translation || "A tradução aparecerá aqui."}
-                  </output>
-                  {writtenPronunciation && <p className="written-pronunciation">{pronunciationTarget?.language === "ja" ? "Romaji" : "Pronúncia"}: {writtenPronunciation}</p>}
-                  {!writtenPronunciation && pronunciationHint && <p className="written-pronunciation">{pronunciationHint}</p>}
-                  {alternativeTranslations.length > 0 && (
-                    <section className="alternative-translations" aria-label="Outras traduções e expressões">
-                      <p>Outras traduções e expressões</p>
-                      <div>
-                        {alternativeTranslations.map((alternative) => (
-                          <span key={alternative}>{alternative}</span>
+              {isTranslating ? <TranslationLoading /> : (
+                <div key={translationRevision} className={`translation-details result-enter ${moreTranslations.length > 0 ? "has-more" : ""}`}>
+                  <div className="translation-main">
+                    <output className="translation-output">
+                      {translation || "A tradução aparecerá aqui."}
+                    </output>
+                    {alternativeTranslations.length > 0 && (
+                      <section className="alternative-translations" aria-label="Outras traduções e expressões">
+                        <p>Outras traduções e expressões</p>
+                        <div>
+                          {alternativeTranslations.map((alternative) => (
+                            <span key={alternative}>{alternative}</span>
+                          ))}
+                        </div>
+                      </section>
+                    )}
+                  </div>
+                  {moreTranslations.length > 0 && (
+                    <aside className="more-translations">
+                      <p>Mais</p>
+                      <ul>
+                        {moreTranslations.map((alternative) => (
+                          <li key={alternative}>{alternative}</li>
                         ))}
-                      </div>
-                    </section>
+                      </ul>
+                    </aside>
                   )}
                 </div>
-                {moreTranslations.length > 0 && (
-                  <aside className="more-translations">
-                    <p>Mais</p>
-                    <ul>
-                      {moreTranslations.map((alternative) => (
-                        <li key={alternative}>{alternative}</li>
-                      ))}
-                    </ul>
-                  </aside>
-                )}
-              </div>
+              )}
               <div className="panel-footer">
                 <span>{detectedLanguage ? `Idioma detectado: ${detectedLanguage}` : ""}</span>
-                <button className="text-button" type="button" disabled={!translation || !!voiceBusy} onClick={() => void speakText(translation, settings.targetLanguage)}>{playingVoice ? "Parar" : "🔊 Ouvir"}</button>
-                <button className="secondary-button" type="button" onClick={copyTranslation} disabled={!translation}>
+                <button className="text-button" type="button" disabled={!translation || !!voiceBusy || isTranslating} onClick={() => void speakText(translation, settings.targetLanguage)}>{playingVoice ? "Parar" : "🔊 Ouvir"}</button>
+                <button className="secondary-button" type="button" onClick={copyTranslation} disabled={!translation || isTranslating}>
                   Copiar · {settings.copyShortcut}
                 </button>
               </div>
@@ -673,60 +743,55 @@ export default function App() {
             </div>
 
             <div className="settings-grid">
+              <label className="field">
+                <span>Seu idioma para a pronúncia escrita</span>
+                <select
+                  value={draftSettings.pronunciationLanguage}
+                  onChange={(event) => setDraftSettings({ ...draftSettings, pronunciationLanguage: event.target.value as PronunciationPreference })}
+                >
+                  <option value="system">Usar Windows ({systemLocale} → {pronunciationLanguages.find((language) => language.value === resolvePronunciationLanguage("system", systemLocale))!.label})</option>
+                  {pronunciationLanguages.map((language) => <option key={language.value} value={language.value}>{language.label}</option>)}
+                </select>
+                <small className="field-hint">Leitura aproximada do texto original, até 3 palavras. Padrão: idioma/região do Windows; inglês se não houver perfil. Sons sem equivalente são aproximados; confira pelo áudio. Não altera o idioma da tradução.</small>
+              </label>
+              <label className="field">
+                <span>Tema da aplicação</span>
+                <select value={draftSettings.theme} onChange={(event) => setDraftSettings({ ...draftSettings, theme: event.target.value as Theme })}>
+                  {themes.map((theme) => <option key={theme.value} value={theme.value}>{theme.label}</option>)}
+                </select>
+              </label>
               <ShortcutInput label="Mostrar ou ocultar o app (global)" value={draftSettings.globalShortcut} onChange={(globalShortcut) => setDraftSettings({ ...draftSettings, globalShortcut })} />
               <ShortcutInput label="Abrir tradução rápida (global)" value={draftSettings.quickTranslateShortcut} onChange={(quickTranslateShortcut) => setDraftSettings({ ...draftSettings, quickTranslateShortcut })} />
               <ShortcutInput label="Traduzir" value={draftSettings.translateShortcut} onChange={(translateShortcut) => setDraftSettings({ ...draftSettings, translateShortcut })} />
               <ShortcutInput label="Copiar resultado" value={draftSettings.copyShortcut} onChange={(copyShortcut) => setDraftSettings({ ...draftSettings, copyShortcut })} />
               <ShortcutInput label="Ocultar janela" value={draftSettings.hideShortcut} onChange={(hideShortcut) => setDraftSettings({ ...draftSettings, hideShortcut })} />
               <label className="field">
+                <span>Ao fechar a janela</span>
+                <select value={draftSettings.closeToTray ? "tray" : "exit"} onChange={(event) => setDraftSettings({ ...draftSettings, closeToTray: event.target.value === "tray" })}>
+                  <option value="tray">Manter na bandeja do Windows</option>
+                  <option value="exit">Encerrar o aplicativo</option>
+                </select>
+              </label>
+              <label className="field">
                 <span>Idioma de entrada padrão</span>
-                <select value={draftSettings.sourceLanguage} onChange={(event) => setDraftSettings({ ...draftSettings, sourceLanguage: event.target.value })}>
+                <select value={draftSettings.sourceLanguage} onChange={(event) => updateDraftLanguage("source", event.target.value)}>
                   <option value="auto">Detectar idioma</option>
                   {languageOptions.map((language) => <option key={language.value} value={language.value}>{language.label}</option>)}
                 </select>
               </label>
               <label className="field">
                 <span>Idioma de destino padrão</span>
-                <select value={draftSettings.targetLanguage} onChange={(event) => setDraftSettings({ ...draftSettings, targetLanguage: event.target.value })}>
+                <select value={draftSettings.targetLanguage} onChange={(event) => updateDraftLanguage("target", event.target.value)}>
                   {languageOptions.map((language) => <option key={language.value} value={language.value}>{language.label}</option>)}
                 </select>
               </label>
-              <label className="field">
-                <span>Provedor de tradução</span>
-                <select
-                  value={draftSettings.provider}
-                  onChange={(event) => updateProvider(event.target.value as TranslationProvider)}
-                >
-                  <option value="mymemory">MyMemory — gratuito</option>
-                  <option value="libretranslate">LibreTranslate — requer chave</option>
-                  <option value="googlecloud">Google Cloud Translation — requer chave</option>
-                </select>
-              </label>
-              <label className="field field-wide">
-                <span>Endpoint do provedor</span>
-                <input value={draftSettings.endpoint} onChange={(event) => setDraftSettings({ ...draftSettings, endpoint: event.target.value })} />
-              </label>
-              {draftSettings.provider !== "mymemory" && (
-                <label className="field field-wide">
-                  <span>
-                    {draftSettings.provider === "googlecloud"
-                      ? "Chave de API do Google Cloud Translation"
-                      : "Chave de API LibreTranslate"}
-                  </span>
-                  <input
-                    type="password"
-                    value={apiKeyInput}
-                    autoComplete="off"
-                    placeholder="Deixe vazio para manter a chave já salva no Windows"
-                    onChange={(event) => setApiKeyInput(event.target.value)}
-                  />
-                  <small className="field-hint">
-                    {hasSavedApiKey
-                      ? "Uma chave já está salva com segurança no Windows."
-                      : "Nenhuma chave salva para este provedor."}
-                  </small>
-                </label>
-              )}
+              <ProviderSettingsFields
+                provider={draftSettings.provider}
+                apiKeyInput={apiKeyInput}
+                hasSavedApiKey={hasSavedApiKey}
+                onProviderChange={updateProvider}
+                onApiKeyChange={setApiKeyInput}
+              />
             </div>
             <section className="voice-settings" aria-label="Vozes offline">
               <h3>Vozes offline · Piper</h3>
@@ -739,7 +804,6 @@ export default function App() {
                   </button>
                 </div>
               ))}
-              <p>O Piper é GPL-3.0+. A voz japonesa é CC BY-NC-SA 4.0; consulte as licenças antes de uso comercial.</p>
               {voiceProgress ? (
                 <div className="voice-progress" role="status" aria-live="polite">
                   <span>
@@ -756,18 +820,20 @@ export default function App() {
                 </div>
               ) : voiceMessage && <p role="status">{voiceMessage}</p>}
             </section>
-            <p className="settings-note">Para alterar um atalho, clique no campo e pressione a nova combinação. Atalhos globais precisam de pelo menos uma tecla modificadora.</p>
             <div className="app-metadata">
               <span>Versão {appMetadata?.version ?? "…"}</span>
               <span>Atualizado em {appMetadata?.commitDate ?? "…"}</span>
               <span>Commit {appMetadata?.commit ?? "…"}</span>
             </div>
             <div className="modal-actions">
-              <button className="secondary-button" type="button" onClick={() => setDraftSettings(defaultSettings)}>
-                Restaurar padrões
-              </button>
+              <div className="settings-secondary-actions">
+                <button className="secondary-button" type="button" onClick={() => { setDraftSettings(defaultSettings); setApiKeyInput(""); setHasSavedApiKey(false); }}>
+                  Restaurar padrões
+                </button>
+                <SettingsInfo />
+              </div>
               <div>
-                <button className="text-button" type="button" onClick={() => setShowSettings(false)}>Cancelar</button>
+                <button className="text-button cancel-button" type="button" onClick={() => setShowSettings(false)}>Cancelar</button>
                 <button className="primary-button" type="button" onClick={() => void saveSettings()}>Salvar</button>
               </div>
             </div>
@@ -791,6 +857,9 @@ export default function App() {
             </div>
           </section>
         </div>
+      )}
+      {savedSettingsNotice && (
+        <StatusToast message={savedSettingsNotice.message} onDismiss={() => setSavedSettingsNotice(null)} />
       )}
       </main>
     </div>
