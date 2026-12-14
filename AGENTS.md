@@ -46,10 +46,11 @@
 - Evitar refatorações e alterações em arquivos que não sejam necessárias para
   a tarefa.
 
-## Commit obrigatório após alteração bem-sucedida
+## Commit e push obrigatórios após alteração bem-sucedida
 
 - Ao concluir e validar uma alteração de código, testes, documentação ou
-  configuração, criar automaticamente um commit local, sem aguardar novo pedido.
+  configuração, criar automaticamente um commit e enviá-lo ao remoto, sem
+  aguardar novo pedido.
 - Usar sempre Conventional Commits: `tipo(escopo): resumo`, com escopo opcional.
   Exemplos: `feat(ui): add loading indicator`,
   `fix(translation): prevent equal languages` e `docs: update project rules`.
@@ -61,12 +62,13 @@
   não relacionado sem autorização. Não usar `git add .` indiscriminadamente.
 - Não incluir executáveis de build, credenciais, modelos de voz ou dados locais.
 - Não criar um commit de tarefa concluída enquanto a validação estiver falhando.
-- Informar o hash do commit ao finalizar.
+- Enviar o commit ao remoto configurado (`git push`) logo após criá-lo.
+  Se o push falhar, informar o bloqueio e não apresentar a tarefa como enviada.
+- Informar o hash do commit e o resultado do push ao finalizar.
 
 ## Publicação e instalação
 
-- Commit automático não autoriza push: enviar ao remoto somente quando solicitado.
-- Criar releases, tags de release e pacotes de distribuição somente mediante
-  solicitação explícita.
+- O push automático envia apenas commits; criar releases, tags de release e
+  pacotes de distribuição continua exigindo solicitação explícita.
 - Não substituir a instalação atual nem remover outras cópias do aplicativo
   sem autorização e escopo definido.
