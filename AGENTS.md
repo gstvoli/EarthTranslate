@@ -14,6 +14,38 @@
 - Se testes ou compilação falharem, corrigir ou informar o bloqueio.
   Não apresentar a alteração como concluída com sucesso.
 
+## Interface, temas e acessibilidade
+
+- Para alterações de interface, verificar o comportamento nos modos padrão e
+  compacto. Informar quando alguma verificação visual não tiver sido realizada.
+- Novos componentes devem respeitar o tema selecionado, contraste, navegação
+  por teclado e identificação acessível dos controles.
+- Animações devem respeitar a preferência de movimento reduzido do sistema.
+
+## Segurança
+
+- Nunca registrar chaves de API, texto original ou traduções em logs.
+- Não inserir credenciais no código, nos testes, na documentação ou no Git.
+
+## Dependências
+
+- Antes de adicionar uma biblioteca, justificar sua necessidade, impacto no
+  tamanho/desempenho e licença.
+- Preferir dependências existentes e recursos nativos quando atenderem à tarefa.
+
+## Qualidade e documentação
+
+- Adicionar ou atualizar testes automatizados para funcionalidades novas e
+  correções, cobrindo os comportamentos afetados e casos de falha pertinentes.
+- Atualizar o README e/ou a documentação correspondente quando mudar o
+  comportamento, as configurações ou os requisitos do aplicativo.
+
+## Escopo das alterações
+
+- Manter as mudanças focadas no pedido do usuário.
+- Evitar refatorações e alterações em arquivos que não sejam necessárias para
+  a tarefa.
+
 ## Commit obrigatório após alteração bem-sucedida
 
 - Ao concluir e validar uma alteração de código, testes, documentação ou
