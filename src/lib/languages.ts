@@ -1,11 +1,11 @@
 export const languageOptions = [
-  { value: "pt", label: "Português", shortLabel: "PT" },
-  { value: "en", label: "Inglês", shortLabel: "EN" },
-  { value: "es", label: "Espanhol", shortLabel: "ES" },
-  { value: "fr", label: "Francês", shortLabel: "FR" },
-  { value: "de", label: "Alemão", shortLabel: "DE" },
-  { value: "it", label: "Italiano", shortLabel: "IT" },
-  { value: "ja", label: "Japonês", shortLabel: "JA" },
+  { value: "pt", label: "Português" },
+  { value: "en", label: "Inglês" },
+  { value: "es", label: "Espanhol" },
+  { value: "fr", label: "Francês" },
+  { value: "de", label: "Alemão" },
+  { value: "it", label: "Italiano" },
+  { value: "ja", label: "Japonês" },
 ] as const;
 
 export type LanguagePair = { sourceLanguage: string; targetLanguage: string };

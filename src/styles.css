@@ -663,6 +663,7 @@ select, .field input, .compact-entry input {
   min-height: 0;
   overflow: hidden auto;
   padding: 10px;
+  scroll-behavior: smooth;
 }
 .result-enter { animation: ui-rise-in 180ms ease-out both; }
 .compact-result-content { display: flex; flex: 1; flex-direction: column; gap: 6px; min-width: 0; }

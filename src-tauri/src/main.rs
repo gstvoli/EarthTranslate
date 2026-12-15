@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, LogicalSize, Manager, Size, State};
+use tauri::{AppHandle, Emitter, LogicalSize, LogicalUnit, Manager, State, WindowSizeConstraints};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 const DEFAULT_GLOBAL_SHORTCUT: &str = "Ctrl+Alt+T";
@@ -22,10 +22,47 @@ const TRANSLATION_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 
 struct AppState {
     shortcuts: Mutex<NativeSettings>,
+    window_presentation: Mutex<WindowPresentation>,
     api_keys: Mutex<HashMap<String, String>>,
     translation_client: Client,
     voice_operation: Arc<Mutex<()>>,
     voice_worker: Arc<Mutex<Option<PiperWorker>>>,
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum WindowLayout {
+    Standard,
+    Compact,
+}
+
+#[derive(Clone, Copy, Serialize)]
+struct WindowOpening {
+    id: u32,
+    layout: WindowLayout,
+}
+
+#[derive(Default)]
+struct WindowPresentation {
+    last_id: u32,
+    pending: Option<WindowOpening>,
+}
+
+impl WindowPresentation {
+    fn begin(&mut self, layout: WindowLayout) -> WindowOpening {
+        self.last_id += 1;
+        let opening = WindowOpening { id: self.last_id, layout };
+        self.pending = Some(opening);
+        opening
+    }
+
+    fn complete(&mut self, id: u32) -> bool {
+        if self.pending.is_some_and(|opening| opening.id == id) {
+            self.pending = None;
+            return true;
+        }
+        false
+    }
 }
 
 const PIPER_SCRIPT: &str = include_str!("../../scripts/piper_voices.py");
@@ -292,42 +329,61 @@ fn toggle_main_window(app: &AppHandle) {
         return;
     };
 
-    if window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(false) {
-        let _ = window.hide();
+    if pending_window_open(app.state()).is_some()
+        || (window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(false))
+    {
+        hide_main_window(app.clone());
     } else {
-        open_standard_window(app);
+        open_window(app, WindowLayout::Standard);
     }
 }
 
-fn open_standard_window(app: &AppHandle) {
+fn open_window(app: &AppHandle, layout: WindowLayout) {
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
 
-    let _ = window.set_resizable(true);
-    let _ = window.set_min_size(Some(Size::Logical(LogicalSize::new(700.0, 540.0))));
-    let _ = window.set_max_size::<Size>(None);
-    let _ = window.set_size(Size::Logical(LogicalSize::new(990.0, 640.0)));
+    let state = app.state::<AppState>();
+    let Ok(mut presentation) = state.window_presentation.lock() else {
+        return;
+    };
+    let opening = presentation.begin(layout);
+    drop(presentation);
+
+    let _ = window.hide();
     let _ = window.unminimize();
-    let _ = window.show();
-    let _ = window.set_focus();
-    let _ = app.emit("earthtranslate:open-standard", ());
+    let (width, height, min_width, min_height, resizable) = match layout {
+        WindowLayout::Standard => (990.0, 640.0, 700.0, 540.0, true),
+        WindowLayout::Compact => (620.0, 360.0, 620.0, 360.0, false),
+    };
+    let _ = window.set_size_constraints(WindowSizeConstraints {
+        min_width: Some(LogicalUnit(min_width).into()),
+        min_height: Some(LogicalUnit(min_height).into()),
+        max_width: (!resizable).then_some(LogicalUnit(width).into()),
+        max_height: (!resizable).then_some(LogicalUnit(height).into()),
+    });
+    let _ = window.set_size(LogicalSize::new(width, height));
+    let _ = window.set_resizable(resizable);
+
+    // O WebView confirma que já montou o layout antes de a janela voltar a aparecer.
+    let _ = window.emit("earthtranslate:prepare-window", opening);
 }
 
-fn open_quick_window(app: &AppHandle) {
-    let Some(window) = app.get_webview_window("main") else {
-        return;
-    };
+#[tauri::command]
+fn pending_window_open(state: State<AppState>) -> Option<WindowOpening> {
+    state.window_presentation.lock().ok()?.pending
+}
 
-    let compact_size = Size::Logical(LogicalSize::new(620.0, 360.0));
-    let _ = window.set_min_size(Some(compact_size.clone()));
-    let _ = window.set_max_size(Some(compact_size.clone()));
-    let _ = window.set_size(compact_size);
-    let _ = window.set_resizable(false);
-    let _ = window.unminimize();
-    let _ = window.show();
-    let _ = window.set_focus();
-    let _ = app.emit("earthtranslate:open-quick", ());
+#[tauri::command]
+fn complete_window_open(window: tauri::WebviewWindow, state: State<AppState>, id: u32) {
+    let is_current = state
+        .window_presentation
+        .lock()
+        .is_ok_and(|mut presentation| presentation.complete(id));
+    if is_current {
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
 }
 
 fn default_quick_translate_shortcut() -> String {
@@ -595,6 +651,9 @@ fn set_global_shortcuts(
 
 #[tauri::command]
 fn hide_main_window(app: AppHandle) {
+    if let Ok(mut presentation) = app.state::<AppState>().window_presentation.lock() {
+        presentation.pending = None;
+    }
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.hide();
     }
@@ -840,7 +899,7 @@ fn main() {
                             .is_some_and(|configured| shortcut == &configured);
 
                         if is_quick_shortcut {
-                            open_quick_window(app);
+                            open_window(app, WindowLayout::Compact);
                         } else {
                             toggle_main_window(app);
                         }
@@ -866,6 +925,7 @@ fn main() {
             register_shortcuts(app.handle(), &shortcuts).map_err(std::io::Error::other)?;
             app.manage(AppState {
                 shortcuts: Mutex::new(shortcuts),
+                window_presentation: Mutex::default(),
                 api_keys: Mutex::new(HashMap::new()),
                 translation_client,
                 voice_operation: Arc::new(Mutex::new(())),
@@ -882,7 +942,7 @@ fn main() {
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id().as_ref() {
-                    "open" => open_standard_window(app),
+                    "open" => open_window(app, WindowLayout::Standard),
                     "quit" => app.exit(0),
                     _ => {}
                 })
@@ -892,7 +952,7 @@ fn main() {
                         button_state: MouseButtonState::Up,
                         ..
                     } = event {
-                        open_standard_window(tray.app_handle());
+                        open_window(tray.app_handle(), WindowLayout::Standard);
                     }
                 })
                 .build(app)?;
@@ -909,7 +969,7 @@ fn main() {
                         .unwrap_or(true);
                     api.prevent_close();
                     if close_to_tray {
-                        let _ = window.hide();
+                        hide_main_window(window.app_handle().clone());
                     } else {
                         window.app_handle().exit(0);
                     }
@@ -926,6 +986,8 @@ fn main() {
             get_app_metadata,
             get_system_locale,
             get_shortcut_settings,
+            pending_window_open,
+            complete_window_open,
             set_global_shortcuts,
             save_translation_api_key,
             has_translation_api_key,
@@ -940,6 +1002,21 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_current_window_opening_can_show_the_window() {
+        let mut presentation = WindowPresentation::default();
+        let compact = presentation.begin(WindowLayout::Compact);
+        let standard = presentation.begin(WindowLayout::Standard);
+
+        assert!(!presentation.complete(compact.id));
+        assert!(presentation.complete(standard.id));
+        assert!(!presentation.complete(standard.id));
+
+        let cancelled = presentation.begin(WindowLayout::Compact);
+        presentation.pending = None;
+        assert!(!presentation.complete(cancelled.id));
+    }
 
     #[test]
     fn provider_endpoints_are_automatic() {

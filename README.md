@@ -66,8 +66,13 @@ O arquivo `release/EarthTranslate-<versão>-portable.zip` conterá apenas o exec
 | `Esc` | Ocultar a janela |
 
 O atalho global deverá ser configurável e detectar conflitos com o sistema ou outros aplicativos.
+A janela é dimensionada antes de aparecer ao abrir os modos padrão e compacto.
+O modo compacto também exibe os nomes completos dos idiomas.
 
 ## Configurações
+
+A página de configurações tem rolagem suave, respeitando a preferência de
+movimento reduzido do sistema.
 
 A tela de configurações permitirá:
 

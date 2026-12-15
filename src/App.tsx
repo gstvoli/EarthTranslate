@@ -19,6 +19,7 @@ import {
 } from "./lib/pronunciation";
 import { themes, type Theme } from "./lib/themes";
 import { parseSettings } from "./lib/settings";
+import { smoothSettingsWheel } from "./lib/settingsScroll";
 import { providerRequiresApiKey } from "./lib/providers";
 import { languageOptions, selectTranslationLanguage, type LanguageField } from "./lib/languages";
 import { signalStartupReadyAfterPaint, startupReadyEvent } from "./lib/startup";
@@ -36,6 +37,7 @@ import {
 const settingsKey = "earthtranslate.settings";
 const voiceSetupKey = "earthtranslate.voice-setup-offered";
 type Layout = "standard" | "compact";
+type WindowOpening = { id: number; layout: Layout };
 type VoiceLanguage = "pt" | "en" | "ja";
 type VoiceProgress = {
   language: VoiceLanguage;
@@ -123,7 +125,8 @@ export default function App() {
   const [error, setError] = useState("");
   const [copyFeedback, setCopyFeedback] = useState("");
   const [showSavedSettingsNotice, setShowSavedSettingsNotice] = useState(false);
-  const [layout, setLayout] = useState<Layout>("standard");
+  const [{ id: openingId, layout }, setWindowOpening] = useState<WindowOpening>({ id: 0, layout: "standard" });
+  const latestOpeningId = useRef(0);
   const [appMetadata, setAppMetadata] = useState<AppMetadata>();
   const [startupUpdate, setStartupUpdate] = useState<{
     message: string;
@@ -137,7 +140,12 @@ export default function App() {
   useEffect(signalStartupReadyAfterPaint, []);
 
   useLayoutEffect(() => {
-    if (showSettings && settingsScrollRef.current) settingsScrollRef.current.scrollTop = 0;
+    if (showSettings) settingsScrollRef.current?.scrollTo({ top: 0, behavior: "instant" });
+  }, [showSettings]);
+
+  useEffect(() => {
+    const scrollArea = settingsScrollRef.current;
+    if (showSettings && scrollArea) return smoothSettingsWheel(scrollArea);
   }, [showSettings]);
 
   useEffect(() => {
@@ -308,9 +316,9 @@ export default function App() {
   useEffect(() => {
     const focusInput = () => {
       if (layout === "compact") {
-        quickInputRef.current?.focus();
+        quickInputRef.current?.focus({ preventScroll: true });
       } else {
-        textAreaRef.current?.focus();
+        textAreaRef.current?.focus({ preventScroll: true });
       }
     };
     window.addEventListener("focus", focusInput);
@@ -323,24 +331,35 @@ export default function App() {
   }, [layout, startupUpdate === null]);
 
   useEffect(() => {
-    const unregisterQuick = listen("earthtranslate:open-quick", () => {
-      setLayout("compact");
-      setText("");
-      setTranslation("");
-      setDetectedSource(undefined);
-      setAlternativeTranslations([]);
-      setMoreTranslations([]);
-      setError("");
-    });
-    const unregisterStandard = listen("earthtranslate:open-standard", () => {
-      setLayout("standard");
-    });
+    let active = true;
+    const prepareOpening = (opening: WindowOpening | null) => {
+      if (!active || !opening || opening.id <= latestOpeningId.current) return;
+      latestOpeningId.current = opening.id;
+      setWindowOpening(opening);
+      if (opening.layout === "compact") {
+        setText("");
+        setTranslation("");
+        setDetectedSource(undefined);
+        setAlternativeTranslations([]);
+        setMoreTranslations([]);
+        setError("");
+      }
+    };
 
+    const registration = listen<WindowOpening>("earthtranslate:prepare-window", ({ payload }) => prepareOpening(payload));
+    void registration
+      .then(() => active ? invoke<WindowOpening | null>("pending_window_open") : null)
+      .then(prepareOpening)
+      .catch(() => { /* Prévia web sem IPC. */ });
     return () => {
-      void unregisterQuick.then((unlisten) => unlisten());
-      void unregisterStandard.then((unlisten) => unlisten());
+      active = false;
+      void registration.then((unlisten) => unlisten()).catch(() => {});
     };
   }, []);
+
+  useLayoutEffect(() => {
+    if (openingId) void invoke("complete_window_open", { id: openingId });
+  }, [openingId]);
 
   useEffect(() => {
     let active = true;
@@ -595,12 +614,12 @@ export default function App() {
           </header>
           <div className="compact-language-selects">
             <select aria-label="Idioma de entrada" value={settings.sourceLanguage} onChange={(event) => updateSourceLanguage(event.target.value)}>
-              <option value="auto">AUTO</option>
-              {languageOptions.map((language) => <option key={language.value} value={language.value}>{language.shortLabel}</option>)}
+              <option value="auto">Detectar idioma</option>
+              {languageOptions.map((language) => <option key={language.value} value={language.value}>{language.label}</option>)}
             </select>
             <span>→</span>
             <select aria-label="Idioma de saída" value={settings.targetLanguage} onChange={(event) => updateTargetLanguage(event.target.value)}>
-              {languageOptions.map((language) => <option key={language.value} value={language.value}>{language.shortLabel}</option>)}
+              {languageOptions.map((language) => <option key={language.value} value={language.value}>{language.label}</option>)}
             </select>
           </div>
           <form onSubmit={translate}>
