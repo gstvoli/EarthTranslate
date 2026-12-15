@@ -23,12 +23,21 @@ describe("indicadores e mensagens da interface", () => {
 
   it("mostra confirmação acessível com opção de fechar, sem mover o foco", () => {
     const markup = renderToStaticMarkup(
-      <StatusToast message="Configurações salvas." onDismiss={() => {}} />,
+      <StatusToast message="Configurações salvas." visible onDismiss={() => {}} />,
     );
     expect(markup).toContain("Configurações salvas.");
     expect(markup).toContain('role="status" aria-live="polite" aria-atomic="true"');
     expect(markup).toContain('type="button" aria-label="Fechar mensagem"');
     expect(markup.toLowerCase()).not.toContain("autofocus");
+    expect(markup).not.toContain('class="status-toast" hidden');
+  });
+
+  it("mantém o conteúdo durante a saída sem permitir interação", () => {
+    const markup = renderToStaticMarkup(
+      <StatusToast message="Configurações salvas." visible={false} onDismiss={() => {}} />,
+    );
+    expect(markup).toContain('class="status-toast" hidden="" inert=""');
+    expect(markup).toContain("Configurações salvas.");
   });
 
   it("anima seletores nativos sem remover a alternativa para WebViews antigos", () => {

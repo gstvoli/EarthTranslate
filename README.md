@@ -38,9 +38,10 @@ a interface React. O fundo nativo também é escuro para evitar o flash branco
 do WebView. A interface é revelada após a primeira renderização, sem espera
 artificial por rede ou vozes; falhas de inicialização oferecem **Tentar novamente**.
 
-Botões e listas têm transições curtas, e a tradução exibe um indicador animado
-enquanto aguarda o provedor. Salvar as preferências mostra **Configurações salvas.**
-por cinco segundos, com opção de fechar. As animações respeitam a preferência
+Botões, listas e a janela de configurações têm transições curtas, e a tradução
+exibe um indicador animado enquanto aguarda o provedor. Ao salvar, a confirmação
+**Configurações salvas.** aparece com animação e desaparece após cinco segundos
+ou ao clicar em fechar. As animações respeitam a preferência
 de movimento reduzido do sistema; WebViews antigos mantêm os seletores nativos
 convencionais quando não suportam a personalização das listas.
 

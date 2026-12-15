@@ -1,4 +1,4 @@
-import { FormEvent, KeyboardEvent, MouseEvent, useEffect, useRef, useState } from "react";
+import { FormEvent, KeyboardEvent, MouseEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -122,7 +122,7 @@ export default function App() {
   const [isTranslating, setIsTranslating] = useState(false);
   const [error, setError] = useState("");
   const [copyFeedback, setCopyFeedback] = useState("");
-  const [savedSettingsNotice, setSavedSettingsNotice] = useState<{ message: string } | null>(null);
+  const [showSavedSettingsNotice, setShowSavedSettingsNotice] = useState(false);
   const [layout, setLayout] = useState<Layout>("standard");
   const [appMetadata, setAppMetadata] = useState<AppMetadata>();
   const [startupUpdate, setStartupUpdate] = useState<{
@@ -132,14 +132,19 @@ export default function App() {
   const skipStartupUpdate = useRef(false);
   const textAreaRef = useRef<HTMLTextAreaElement>(null);
   const quickInputRef = useRef<HTMLInputElement>(null);
+  const settingsScrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(signalStartupReadyAfterPaint, []);
 
+  useLayoutEffect(() => {
+    if (showSettings && settingsScrollRef.current) settingsScrollRef.current.scrollTop = 0;
+  }, [showSettings]);
+
   useEffect(() => {
-    if (!savedSettingsNotice) return;
-    const timer = window.setTimeout(() => setSavedSettingsNotice(null), 5000);
+    if (!showSavedSettingsNotice) return;
+    const timer = window.setTimeout(() => setShowSavedSettingsNotice(false), 5000);
     return () => window.clearTimeout(timer);
-  }, [savedSettingsNotice]);
+  }, [showSavedSettingsNotice]);
 
   useEffect(() => {
     let active = true;
@@ -419,7 +424,7 @@ export default function App() {
   }
 
   async function saveSettings() {
-    setSavedSettingsNotice(null);
+    setShowSavedSettingsNotice(false);
     const shortcuts = [
       draftSettings.globalShortcut,
       draftSettings.quickTranslateShortcut,
@@ -451,10 +456,9 @@ export default function App() {
       localStorage.setItem(settingsKey, JSON.stringify(draftSettings));
       if (draftSettings.sourceLanguage !== settings.sourceLanguage) setDetectedSource(undefined);
       setSettings(draftSettings);
-      setApiKeyInput("");
-      setShowSettings(false);
+      closeSettings();
       setError("");
-      setSavedSettingsNotice({ message: "Configurações salvas." });
+      setShowSavedSettingsNotice(true);
     } catch (reason) {
       const prefix = savedApiKey
         ? "A chave foi salva no Windows, mas as demais configurações não puderam ser aplicadas"
@@ -519,10 +523,15 @@ export default function App() {
   });
 
   function openSettings() {
-    setSavedSettingsNotice(null);
+    setShowSavedSettingsNotice(false);
     setDraftSettings(settings);
     setApiKeyInput("");
     setShowSettings(true);
+  }
+
+  function closeSettings() {
+    setApiKeyInput("");
+    setShowSettings(false);
   }
 
   async function toggleWindowMaximize() {
@@ -729,15 +738,15 @@ export default function App() {
         </>
       )}
 
-      {showSettings && (
-        <div className="modal-backdrop" role="presentation">
-          <section className="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <div className="modal-backdrop settings-backdrop" role="presentation" hidden={!showSettings} {...(!showSettings && { inert: "" })}>
+        <section className="settings-modal settings-panel" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+          <div className="settings-scroll" ref={settingsScrollRef}>
             <div className="modal-heading">
               <div>
                 <p className="eyebrow">PREFERÊNCIAS</p>
                 <h2 id="settings-title">Configurações</h2>
               </div>
-              <button className="icon-button" type="button" aria-label="Fechar configurações" onClick={() => setShowSettings(false)}>
+              <button className="icon-button" type="button" aria-label="Fechar configurações" onClick={closeSettings}>
                 ×
               </button>
             </div>
@@ -833,13 +842,13 @@ export default function App() {
                 <SettingsInfo />
               </div>
               <div>
-                <button className="text-button cancel-button" type="button" onClick={() => setShowSettings(false)}>Cancelar</button>
+                <button className="text-button cancel-button" type="button" onClick={closeSettings}>Cancelar</button>
                 <button className="primary-button" type="button" onClick={() => void saveSettings()}>Salvar</button>
               </div>
             </div>
-          </section>
-        </div>
-      )}
+          </div>
+        </section>
+      </div>
       {!startupUpdate && showVoiceSetup && !showSettings && (
         <div className="modal-backdrop" role="presentation">
           <section className="settings-modal" role="dialog" aria-modal="true" aria-labelledby="voice-setup-title">
@@ -858,9 +867,7 @@ export default function App() {
           </section>
         </div>
       )}
-      {savedSettingsNotice && (
-        <StatusToast message={savedSettingsNotice.message} onDismiss={() => setSavedSettingsNotice(null)} />
-      )}
+      <StatusToast message="Configurações salvas." visible={showSavedSettingsNotice} onDismiss={() => setShowSavedSettingsNotice(false)} />
       </main>
     </div>
   );
