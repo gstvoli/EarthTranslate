@@ -29,9 +29,10 @@ struct AppState {
     voice_worker: Arc<Mutex<Option<PiperWorker>>>,
 }
 
-#[derive(Clone, Copy, Serialize)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 enum WindowLayout {
+    #[default]
     Standard,
     Compact,
 }
@@ -46,6 +47,7 @@ struct WindowOpening {
 struct WindowPresentation {
     last_id: u32,
     pending: Option<WindowOpening>,
+    shown_layout: WindowLayout,
 }
 
 impl WindowPresentation {
@@ -57,11 +59,18 @@ impl WindowPresentation {
     }
 
     fn complete(&mut self, id: u32) -> bool {
-        if self.pending.is_some_and(|opening| opening.id == id) {
+        if let Some(opening) = self.pending.filter(|opening| opening.id == id) {
+            self.shown_layout = opening.layout;
             self.pending = None;
             return true;
         }
         false
+    }
+
+    fn shortcut_hides(&self, requested: WindowLayout, visible: bool) -> bool {
+        let active_layout = self.pending.map(|opening| opening.layout)
+            .or_else(|| visible.then_some(self.shown_layout));
+        active_layout.is_some_and(|layout| requested == WindowLayout::Standard || requested == layout)
     }
 }
 
@@ -324,17 +333,18 @@ struct TranslationResponse {
     more_translations: Vec<String>,
 }
 
-fn toggle_main_window(app: &AppHandle) {
+fn toggle_main_window(app: &AppHandle, layout: WindowLayout) {
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
 
-    if pending_window_open(app.state()).is_some()
-        || (window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(false))
-    {
+    let visible = window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(false);
+    let should_hide = app.state::<AppState>().window_presentation.lock()
+        .is_ok_and(|presentation| presentation.shortcut_hides(layout, visible));
+    if should_hide {
         hide_main_window(app.clone());
     } else {
-        open_window(app, WindowLayout::Standard);
+        open_window(app, layout);
     }
 }
 
@@ -898,11 +908,12 @@ fn main() {
                             })
                             .is_some_and(|configured| shortcut == &configured);
 
-                        if is_quick_shortcut {
-                            open_window(app, WindowLayout::Compact);
+                        let layout = if is_quick_shortcut {
+                            WindowLayout::Compact
                         } else {
-                            toggle_main_window(app);
-                        }
+                            WindowLayout::Standard
+                        };
+                        toggle_main_window(app, layout);
                     }
                 })
                 .build(),
@@ -1016,6 +1027,20 @@ mod tests {
         let cancelled = presentation.begin(WindowLayout::Compact);
         presentation.pending = None;
         assert!(!presentation.complete(cancelled.id));
+    }
+
+    #[test]
+    fn quick_shortcut_hides_compact_mode_and_opens_it_from_standard_mode() {
+        let mut presentation = WindowPresentation::default();
+        assert!(!presentation.shortcut_hides(WindowLayout::Compact, true));
+        assert!(presentation.shortcut_hides(WindowLayout::Standard, true));
+
+        let compact = presentation.begin(WindowLayout::Compact);
+        assert!(presentation.shortcut_hides(WindowLayout::Compact, false));
+        assert!(presentation.complete(compact.id));
+        assert!(presentation.shortcut_hides(WindowLayout::Compact, true));
+        assert!(presentation.shortcut_hides(WindowLayout::Standard, true));
+        assert!(!presentation.shortcut_hides(WindowLayout::Compact, false));
     }
 
     #[test]
