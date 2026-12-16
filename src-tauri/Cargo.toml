@@ -1,6 +1,6 @@
 [package]
 name = "earthtranslate"
-version = "0.1.6"
+version = "0.1.7"
 description = "Aplicativo desktop para tradução rápida"
 authors = ["EarthTranslate"]
 edition = "2021"
