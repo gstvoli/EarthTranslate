@@ -74,11 +74,12 @@ O atalho global deverá ser configurável e detectar conflitos com o sistema ou 
 A janela é dimensionada antes de aparecer ao abrir os modos padrão e compacto.
 O modo compacto também exibe os nomes completos dos idiomas.
 
-Use **Inverter idiomas**, entre o texto original e a tradução, para trocar a
-entrada e o destino. Se a tradução exibida for do texto atual e desses idiomas,
-ela passa para a entrada. Clique em **Traduzir** para pedir a tradução na nova
-direção. Com **Detectar idioma**, traduza primeiro ou selecione o idioma de
-entrada manualmente.
+Use **Inverter idiomas** para trocar a entrada e o destino. No modo padrão, o
+botão fica entre os painéis de texto; no compacto, entre os seletores de idioma.
+Se a tradução exibida for do texto atual e desses idiomas, ela passa para a
+entrada. Clique em **Traduzir** para pedir a tradução na nova direção. Com
+**Detectar idioma**, traduza primeiro ou selecione o idioma de entrada
+manualmente.
 
 Ícone [Right Left](https://fontawesome.com/icons/right-left?f=classic&s=solid) do Font Awesome Free 6.7.2, © 2024 Fonticons, Inc., [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 

@@ -623,6 +623,7 @@ export default function App() {
               <option value="auto">Detectar idioma</option>
               {languageOptions.map((language) => <option key={language.value} value={language.value}>{language.label}</option>)}
             </select>
+            {swapButton}
             <select aria-label="Idioma de saída" value={settings.targetLanguage} onChange={(event) => updateTargetLanguage(event.target.value)}>
               {languageOptions.map((language) => <option key={language.value} value={language.value}>{language.label}</option>)}
             </select>
@@ -646,7 +647,6 @@ export default function App() {
             </div>
             {sourcePronunciation}
           </form>
-          {swapButton}
           <div className="compact-result">
             {isTranslating ? <TranslationLoading compact /> : (
               <div className="compact-result-content result-enter" key={translationRevision}>
