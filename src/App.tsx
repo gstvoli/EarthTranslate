@@ -21,7 +21,7 @@ import { themes, type Theme } from "./lib/themes";
 import { parseSettings } from "./lib/settings";
 import { smoothSettingsWheel } from "./lib/settingsScroll";
 import { providerRequiresApiKey } from "./lib/providers";
-import { languageOptions, selectTranslationLanguage, type LanguageField } from "./lib/languages";
+import { baseLanguageCode, languageOptions, selectTranslationLanguage, type LanguageField } from "./lib/languages";
 import { signalStartupReadyAfterPaint, startupReadyEvent } from "./lib/startup";
 import { ProviderSettingsFields } from "./components/ProviderSettingsFields";
 import { SettingsInfo } from "./components/SettingsInfo";
@@ -38,18 +38,19 @@ const settingsKey = "earthtranslate.settings";
 const voiceSetupKey = "earthtranslate.voice-setup-offered";
 type Layout = "standard" | "compact";
 type WindowOpening = { id: number; layout: Layout };
-type VoiceLanguage = "pt" | "en" | "ja";
 type VoiceProgress = {
   language: VoiceLanguage;
   phase: string;
   message: string;
   percent: number | null;
 };
-const voices: { language: VoiceLanguage; label: string; size: string }[] = [
+const voices = [
   { language: "pt", label: "Português (Brasil)", size: "63 MB" },
   { language: "en", label: "Inglês (EUA)", size: "63 MB" },
   { language: "ja", label: "Japonês", size: "77 MB + dicionário" },
-];
+  { language: "he", label: "Hebraico (Israel)", size: "63 MB · uso não comercial" },
+] as const;
+type VoiceLanguage = (typeof voices)[number]["language"];
 const updateCheckTimeout = 4_000;
 const updateDownloadTimeout = 30_000;
 
@@ -102,13 +103,21 @@ export default function App() {
   const [playingVoice, setPlayingVoice] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [text, setText] = useState("");
-  const [translation, setTranslation] = useState("");
+  const [translated, setTranslated] = useState<{ text: string; language: string }>();
+  const translation = translated?.text ?? "";
+  const translationLanguage = translated?.language;
+  const translationDirection = translationLanguage === "he" ? "rtl" : undefined;
   const [translationRevision, setTranslationRevision] = useState(0);
   const [systemLocale, setSystemLocale] = useState(() => navigator.language || "en");
   const [pronunciation, setPronunciation] = useState({ key: "", value: "", hint: "" });
   const [pronunciationRevision, setPronunciationRevision] = useState(0);
   const [detectedSource, setDetectedSource] = useState<SourceDetection>();
   const detectedLanguage = detectedSource?.text === text.trim() ? detectedSource.language : undefined;
+  const sourceTextLanguage = settings.sourceLanguage === "auto"
+    ? baseLanguageCode(detectedLanguage)
+    : settings.sourceLanguage;
+  const sourceTextDirection = sourceTextLanguage === "he" ? "rtl"
+    : settings.sourceLanguage === "auto" ? "auto" : undefined;
   const readingLanguage = resolvePronunciationLanguage(settings.pronunciationLanguage, systemLocale);
   const readingLanguageLabel = pronunciationLanguages.find((language) => language.value === readingLanguage)!.label;
   const pronunciationTarget = getSourcePronunciationTarget(text, settings.sourceLanguage, detectedSource);
@@ -245,16 +254,15 @@ export default function App() {
       setPlayingVoice(false);
       return;
     }
-    const lang = language?.toLowerCase().split(/[-_]/)[0];
-    if (!lang || !["pt", "en", "ja"].includes(lang)) {
-      setError("Selecione português, inglês ou japonês. Para detecção automática, traduza o texto primeiro.");
+    if (!voices.some((voice) => voice.language === language)) {
+      setError("Selecione português, inglês, japonês ou hebraico. Para detecção automática, traduza o texto primeiro.");
       return;
     }
     setVoiceBusy("speak");
     setError("");
     try {
       const audioData = await invoke<string>("manage_piper", {
-        action: "speak", language: lang, text: content,
+        action: "speak", language, text: content,
       });
       const audio = new Audio(`data:audio/wav;base64,${audioData}`);
       audioRef.current = audio;
@@ -338,7 +346,7 @@ export default function App() {
       setWindowOpening(opening);
       if (opening.layout === "compact") {
         setText("");
-        setTranslation("");
+        setTranslated(undefined);
         setDetectedSource(undefined);
         setAlternativeTranslations([]);
         setMoreTranslations([]);
@@ -366,7 +374,7 @@ export default function App() {
     const key = pronunciationKey;
     setPronunciation({ key, value: "", hint: "" });
     if (!pronunciationTarget) {
-      if (settings.sourceLanguage === "auto" && isShortPronunciationText(text, detectedLanguage ?? "en")) {
+      if (settings.sourceLanguage === "auto" && !detectedLanguage && isShortPronunciationText(text, "en")) {
         setPronunciation({
           key, value: "",
           hint: "Selecione o idioma de entrada ou traduza para detectar o idioma e mostrar a pronúncia.",
@@ -420,7 +428,7 @@ export default function App() {
           provider: settings.provider,
         },
       });
-      setTranslation(result.translatedText);
+      setTranslated({ text: result.translatedText, language: settings.targetLanguage });
       setTranslationRevision((revision) => revision + 1);
       setDetectedSource(result.detectedLanguage ? { text: content, language: result.detectedLanguage } : undefined);
       setAlternativeTranslations(result.alternativeTranslations);
@@ -624,10 +632,12 @@ export default function App() {
           </div>
           <form onSubmit={translate}>
             <div className="compact-entry">
-              <button className="secondary-button voice-button" type="button" aria-label="Ouvir texto original" disabled={!text.trim() || !!voiceBusy} onClick={() => void speakText(text, settings.sourceLanguage === "auto" ? detectedLanguage : settings.sourceLanguage)}>🔊</button>
+              <button className="secondary-button voice-button" type="button" aria-label="Ouvir texto original" disabled={!text.trim() || !!voiceBusy} onClick={() => void speakText(text, sourceTextLanguage)}>🔊</button>
               <input
                 ref={quickInputRef}
                 value={text}
+                lang={sourceTextLanguage}
+                dir={sourceTextDirection}
                 onChange={(event) => { setText(event.target.value); setDetectedSource(undefined); }}
                 onKeyDown={handleEditorKeyDown}
                 placeholder="Palavra ou frase..."
@@ -642,13 +652,17 @@ export default function App() {
           <div className="compact-result">
             {isTranslating ? <TranslationLoading compact /> : (
               <div className="compact-result-content result-enter" key={translationRevision}>
-                <output>{error || translation || "A tradução aparecerá aqui."}</output>
+                <output lang={error ? undefined : translationLanguage} dir={error ? undefined : translationDirection}>
+                  {error || translation || "A tradução aparecerá aqui."}
+                </output>
                 {alternativeTranslations.length > 0 && (
-                  <p className="compact-alternatives">Também: {alternativeTranslations.join(" · ")}</p>
+                  <p className="compact-alternatives">
+                    Também: <bdi lang={translationLanguage} dir={translationDirection}>{alternativeTranslations.join(" · ")}</bdi>
+                  </p>
                 )}
                 {translation && (
                   <div className="voice-actions">
-                    <button className="text-button" type="button" disabled={!!voiceBusy} onClick={() => void speakText(translation, settings.targetLanguage)}>{playingVoice ? "Parar" : "🔊 Ouvir"}</button>
+                    <button className="text-button" type="button" disabled={!!voiceBusy} onClick={() => void speakText(translation, translationLanguage)}>{playingVoice ? "Parar" : "🔊 Ouvir"}</button>
                     <button className="text-button" type="button" onClick={() => void copyTranslation()}>Copiar</button>
                   </div>
                 )}
@@ -683,6 +697,8 @@ export default function App() {
                 id="source-text"
                 ref={textAreaRef}
                 value={text}
+                lang={sourceTextLanguage}
+                dir={sourceTextDirection}
                 onChange={(event) => { setText(event.target.value); setDetectedSource(undefined); }}
                 onKeyDown={handleEditorKeyDown}
                 placeholder="Digite ou cole algo para traduzir..."
@@ -691,7 +707,7 @@ export default function App() {
               {pronunciationLine}
               <div className="panel-footer">
                 <span>{text.length} caracteres</span>
-                <button className="text-button" type="button" disabled={!text.trim() || !!voiceBusy} onClick={() => void speakText(text, settings.sourceLanguage === "auto" ? detectedLanguage : settings.sourceLanguage)}>{playingVoice ? "Parar" : "🔊 Ouvir"}</button>
+                <button className="text-button" type="button" disabled={!text.trim() || !!voiceBusy} onClick={() => void speakText(text, sourceTextLanguage)}>{playingVoice ? "Parar" : "🔊 Ouvir"}</button>
                 <button className="primary-button" type="submit" disabled={!text.trim() || isTranslating} aria-busy={isTranslating}>
                   {isTranslating ? <BusyLabel>Traduzindo...</BusyLabel> : `Traduzir · ${settings.translateShortcut}`}
                 </button>
@@ -712,13 +728,13 @@ export default function App() {
               {isTranslating ? <TranslationLoading /> : (
                 <div key={translationRevision} className={`translation-details result-enter ${moreTranslations.length > 0 ? "has-more" : ""}`}>
                   <div className="translation-main">
-                    <output className="translation-output">
+                    <output className="translation-output" lang={translationLanguage} dir={translationDirection}>
                       {translation || "A tradução aparecerá aqui."}
                     </output>
                     {alternativeTranslations.length > 0 && (
                       <section className="alternative-translations" aria-label="Outras traduções e expressões">
                         <p>Outras traduções e expressões</p>
-                        <div>
+                        <div lang={translationLanguage} dir={translationDirection}>
                           {alternativeTranslations.map((alternative) => (
                             <span key={alternative}>{alternative}</span>
                           ))}
@@ -729,7 +745,7 @@ export default function App() {
                   {moreTranslations.length > 0 && (
                     <aside className="more-translations">
                       <p>Mais</p>
-                      <ul>
+                      <ul lang={translationLanguage} dir={translationDirection}>
                         {moreTranslations.map((alternative) => (
                           <li key={alternative}>{alternative}</li>
                         ))}
@@ -740,7 +756,7 @@ export default function App() {
               )}
               <div className="panel-footer">
                 <span>{detectedLanguage ? `Idioma detectado: ${detectedLanguage}` : ""}</span>
-                <button className="text-button" type="button" disabled={!translation || !!voiceBusy || isTranslating} onClick={() => void speakText(translation, settings.targetLanguage)}>{playingVoice ? "Parar" : "🔊 Ouvir"}</button>
+                <button className="text-button" type="button" disabled={!translation || !!voiceBusy || isTranslating} onClick={() => void speakText(translation, translationLanguage)}>{playingVoice ? "Parar" : "🔊 Ouvir"}</button>
                 <button className="secondary-button" type="button" onClick={copyTranslation} disabled={!translation || isTranslating}>
                   Copiar · {settings.copyShortcut}
                 </button>
@@ -827,7 +843,7 @@ export default function App() {
               {voices.map(({ language, label, size }) => (
                 <div className="voice-row" key={language}>
                   <span>{label} · {size} · {voiceStatus[language] ? "instalada" : "não instalada"}</span>
-                  <button className="secondary-button" type="button" disabled={!!voiceBusy} onClick={() => void changeVoice(voiceStatus[language] ? "remove" : "install", language)}>
+                  <button className="secondary-button" type="button" aria-label={`${voiceStatus[language] ? "Remover" : "Instalar"} voz: ${label}`} disabled={!!voiceBusy} onClick={() => void changeVoice(voiceStatus[language] ? "remove" : "install", language)}>
                     {voiceStatus[language] ? "Remover" : "Instalar"}
                   </button>
                 </div>

@@ -158,7 +158,7 @@ async fn manage_piper(
                 let supported = if action == "pronunciation" {
                     matches!(lang, "pt" | "en" | "ja" | "es" | "fr" | "de" | "it")
                 } else {
-                    matches!(lang, "pt" | "en" | "ja")
+                    matches!(lang, "pt" | "en" | "ja" | "he")
                 };
                 if !supported {
                     return Err("Idioma de voz não suportado.".into());

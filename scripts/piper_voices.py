@@ -26,6 +26,8 @@ VOICES = {
            "5efe09e69902187827af646e1a6e9d269dee769f9877d17b16b1b46eeaaf019f"),
     "ja": ("ja/ja_JP/hi_fi_captain/medium/ja_JP-hi_fi_captain-medium", 76753841,
            "03353b7ccece261223ad74de482eb7fcc7477214eae481e4202350529082258c"),
+    "he": ("he/he_IL/saspeech/medium/he_IL-saspeech-medium", 63221984,
+           "45a5fe1f4dc027fdd39d3a2ce80242580f234ae6319b6e8c67f6966e4cc4fe23"),
 }
 PHONETIC_VOICES = {
     "en": "en-us", "pt": "pt-br", "es": "es",

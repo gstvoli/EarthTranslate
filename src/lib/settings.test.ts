@@ -43,4 +43,11 @@ describe("preferências dos provedores", () => {
     });
     expect(parseSettings(JSON.stringify(restored))).toEqual(restored);
   });
+
+  it("restaura hebraico como idioma de entrada ou de destino", () => {
+    expect(parseSettings('{"sourceLanguage":"he","targetLanguage":"pt"}'))
+      .toMatchObject({ sourceLanguage: "he", targetLanguage: "pt" });
+    expect(parseSettings('{"sourceLanguage":"auto","targetLanguage":"he"}'))
+      .toMatchObject({ sourceLanguage: "auto", targetLanguage: "he" });
+  });
 });

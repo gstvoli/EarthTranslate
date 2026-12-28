@@ -33,7 +33,7 @@ export function SettingsInfo() {
         </div>
         <section>
           <h3>Vozes e licenças</h3>
-          <p>O Piper é GPL-3.0+. A voz japonesa é CC BY-NC-SA 4.0; consulte as licenças antes de uso comercial.</p>
+          <p>O Piper é GPL-3.0+. A voz japonesa é CC BY-NC-SA 4.0. A voz hebraica SASpeech usa uma base de dados com licença não comercial; consulte os termos antes de usar.</p>
         </section>
         <section>
           <h3>Bandeja do Windows</h3>

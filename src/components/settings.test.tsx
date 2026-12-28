@@ -48,6 +48,8 @@ describe("informações das configurações", () => {
     const dialog = markup.slice(markup.indexOf("<dialog"));
     expect(dialog).not.toMatch(/<dialog[^>]*\sopen(?:[=>\s])/);
     expect(dialog).toContain("O Piper é GPL-3.0+");
+    expect(dialog).toContain("A voz hebraica SASpeech");
+    expect(dialog).toContain("licença não comercial");
     expect(dialog).toContain("Ao minimizar, o app permanece na bandeja");
     expect(dialog).toContain("Fechar informações");
   });

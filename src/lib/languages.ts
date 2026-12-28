@@ -6,7 +6,13 @@ export const languageOptions = [
   { value: "de", label: "Alemão" },
   { value: "it", label: "Italiano" },
   { value: "ja", label: "Japonês" },
+  { value: "he", label: "Hebraico" },
 ] as const;
+
+export function baseLanguageCode(language?: string): string | undefined {
+  const code = language?.toLowerCase().split(/[-_]/)[0];
+  return code === "iw" ? "he" : code;
+}
 
 export type LanguagePair = { sourceLanguage: string; targetLanguage: string };
 export type LanguageField = "source" | "target";

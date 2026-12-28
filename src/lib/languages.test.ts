@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { languageOptions, normalizeLanguagePair, selectTranslationLanguage } from "./languages";
+import { baseLanguageCode, languageOptions, normalizeLanguagePair, selectTranslationLanguage } from "./languages";
 
 describe("seleção dos idiomas de tradução", () => {
   it("avança a saída quando a entrada escolhida é igual à saída", () => {
@@ -17,12 +17,14 @@ describe("seleção dos idiomas de tradução", () => {
   });
 
   it("respeita os extremos e inclui Detectar idioma apenas na entrada", () => {
-    expect(selectTranslationLanguage({ sourceLanguage: "en", targetLanguage: "ja" }, "source", "ja"))
-      .toEqual({ sourceLanguage: "ja", targetLanguage: "pt" });
+    expect(selectTranslationLanguage({ sourceLanguage: "en", targetLanguage: "he" }, "source", "he"))
+      .toEqual({ sourceLanguage: "he", targetLanguage: "pt" });
     expect(selectTranslationLanguage({ sourceLanguage: "pt", targetLanguage: "en" }, "target", "pt"))
       .toEqual({ sourceLanguage: "auto", targetLanguage: "pt" });
-    expect(selectTranslationLanguage({ sourceLanguage: "ja", targetLanguage: "pt" }, "target", "ja"))
-      .toEqual({ sourceLanguage: "it", targetLanguage: "ja" });
+    expect(selectTranslationLanguage({ sourceLanguage: "ja", targetLanguage: "ja" }, "source", "ja"))
+      .toEqual({ sourceLanguage: "ja", targetLanguage: "he" });
+    expect(selectTranslationLanguage({ sourceLanguage: "he", targetLanguage: "pt" }, "target", "he"))
+      .toEqual({ sourceLanguage: "ja", targetLanguage: "he" });
   });
 
   it("preserva o outro campo quando não há colisão e mantém a detecção automática", () => {
@@ -59,5 +61,15 @@ describe("seleção dos idiomas de tradução", () => {
         }
       }
     }
+  });
+});
+
+describe("código do idioma detectado", () => {
+  it("normaliza variantes do hebraico, inclusive o código legado iw", () => {
+    for (const code of ["he", "he-IL", "iw", "IW_il"]) {
+      expect(baseLanguageCode(code)).toBe("he");
+    }
+    expect(baseLanguageCode("pt-BR")).toBe("pt");
+    expect(baseLanguageCode(undefined)).toBeUndefined();
   });
 });

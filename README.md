@@ -31,6 +31,11 @@ Por padrão, o MVP utiliza o **MyMemory**, que não requer chave de API. O limit
 
 Consulte [docs/API.md](docs/API.md) para o contrato de chamada ao serviço de tradução.
 
+Hebraico está disponível como idioma de entrada e de saída nos modos padrão e
+compacto, com texto da direita para a esquerda. Para ouvir o original ou a
+tradução em hebraico, instale a voz **Hebraico (Israel)** em **Configurações →
+Vozes offline**. Veja os termos de uso em [docs/PIPER.md](docs/PIPER.md).
+
 A edição instalada no Windows verifica e instala atualizações assinadas do GitHub na inicialização. Consulte [docs/ATUALIZACOES.md](docs/ATUALIZACOES.md) para o processo de publicação e as diferenças da versão portátil.
 
 A abertura exibe uma animação de carregamento no tema salvo, antes de carregar
@@ -88,7 +93,7 @@ A tela de configurações permitirá:
 Os idiomas de entrada e saída não ficam iguais: escolher uma entrada igual à
 saída avança a saída; escolher uma saída igual à entrada recua a entrada.
 A regra vale nos dois modos e nas configurações. Na entrada, a opção anterior
-a Português é **Detectar idioma**; na saída, após Japonês a lista volta a Português.
+a Português é **Detectar idioma**; na saída, após Hebraico a lista volta a Português.
 
 Minimizar mantém o aplicativo na bandeja do Windows. Clique no ícone para abrir
 novamente ou clique com o botão direito e escolha **Sair** para encerrá-lo. O

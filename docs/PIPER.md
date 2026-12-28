@@ -13,7 +13,7 @@ cria um ambiente virtual privado dentro de `%LOCALAPPDATA%\EarthTranslate\piper`
 Na raiz do projeto:
 
 ```powershell
-py -3 scripts/piper_voices.py install pt en ja
+py -3 scripts/piper_voices.py install pt en ja he
 py -3 scripts/piper_voices.py list
 py -3 scripts/piper_voices.py speak pt "Olá, como vai?"
 py -3 scripts/piper_voices.py remove ja
@@ -22,9 +22,10 @@ py -3 scripts/piper_voices.py remove ja
 É possível instalar apenas os idiomas desejados, por exemplo `install en`.
 A remoção apaga somente os arquivos da voz selecionada; o motor e dependências
 compartilhados permanecem para as outras vozes. O japonês instala também
-dependências e dicionários adicionais. Os modelos são baixados de uma revisão
-fixa e verificados por SHA-256. O áudio gerado é reproduzido localmente; o
-texto não é enviado a serviços externos.
+dependências e dicionários adicionais. A voz hebraica SASpeech (`he`, 63 MB)
+usa o fonetizador hebraico já incluído no Piper 1.9.0. Os modelos são baixados
+de uma revisão fixa e verificados por SHA-256. O áudio gerado é reproduzido
+localmente; o texto não é enviado a serviços externos.
 
 Para reduzir o tempo de espera, o motor é mantido aberto enquanto o aplicativo
 está em execução e conserva até duas vozes carregadas em memória. A primeira
@@ -53,10 +54,13 @@ entrada explícito, a leitura funciona offline após uma pausa na digitação,
 sem precisar traduzir. Em **Detectar idioma**, é preciso traduzir primeiro
 para obter o idioma de origem do provedor. Editar o texto invalida a detecção
 anterior. O recurso de pronúncia não faz chamadas adicionais ao Google.
+Para textos originais em hebraico, use a reprodução de áudio.
 
 O Piper 1.9.0 é GPL-3.0-or-later. Cada voz tem termos próprios: a voz japonesa
-Hi-Fi Captain usa uma base de dados CC BY-NC-SA 4.0; confira as respectivas
-licenças antes de distribuir ou usar comercialmente. Consulte os cartões de
+Hi-Fi Captain usa uma base de dados CC BY-NC-SA 4.0, e a voz hebraica SASpeech usa
+uma base de dados com [licença própria de uso não comercial](https://www.openslr.org/134/)
+e restrições adicionais, incluindo uso político e radiodifusão. Consulte os cartões de
 [português](https://huggingface.co/rhasspy/piper-voices/blob/7e394cbe8861b97c4b4bccbae60f2ce57dcd916f/pt/pt_BR/cadu/medium/MODEL_CARD),
-[inglês](https://huggingface.co/rhasspy/piper-voices/blob/7e394cbe8861b97c4b4bccbae60f2ce57dcd916f/en/en_US/lessac/medium/MODEL_CARD)
-e [japonês](https://huggingface.co/rhasspy/piper-voices/blob/7e394cbe8861b97c4b4bccbae60f2ce57dcd916f/ja/ja_JP/hi_fi_captain/medium/MODEL_CARD).
+[inglês](https://huggingface.co/rhasspy/piper-voices/blob/7e394cbe8861b97c4b4bccbae60f2ce57dcd916f/en/en_US/lessac/medium/MODEL_CARD),
+[japonês](https://huggingface.co/rhasspy/piper-voices/blob/7e394cbe8861b97c4b4bccbae60f2ce57dcd916f/ja/ja_JP/hi_fi_captain/medium/MODEL_CARD)
+e [hebraico](https://huggingface.co/rhasspy/piper-voices/blob/7e394cbe8861b97c4b4bccbae60f2ce57dcd916f/he/he_IL/saspeech/medium/MODEL_CARD).

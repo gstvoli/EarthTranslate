@@ -47,24 +47,29 @@ class VoiceManagerTests(unittest.TestCase):
                 target.write_text("{}" if url.endswith(".json") else "model")
 
             messages = io.StringIO()
-            with patch("subprocess.run"), patch.object(piper_voices, "download", side_effect=fake_download):
+            with patch("subprocess.run") as run, \
+                 patch.object(piper_voices, "download", side_effect=fake_download) as download:
                 with redirect_stdout(messages):
-                    piper_voices.install(root, ["pt"], json_progress=True)
+                    piper_voices.install(root, ["he"], json_progress=True)
             events = [json.loads(line) for line in messages.getvalue().splitlines()]
             self.assertEqual([event["phase"] for event in events],
                              ["dependencies", "download", "download", "verify", "complete"])
             self.assertEqual(events[2]["percent"], 50)
             self.assertIsNone(events[3]["percent"])
+            self.assertTrue(all(event["language"] == "he" for event in events))
+            self.assertEqual(run.call_args.args[0][-1], "piper-tts==1.9.0")
+            self.assertTrue(download.call_args_list[0].args[0].endswith("/he_IL-saspeech-medium.onnx"))
+            self.assertTrue(all(file.is_file() for file in piper_voices.model_paths(root, "he")))
 
     def test_remove_only_deletes_selected_voice_files(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for language in ("pt", "en"):
+            for language in ("he", "en"):
                 for file in piper_voices.model_paths(root, language):
                     file.parent.mkdir(parents=True, exist_ok=True)
                     file.write_text("test")
-            piper_voices.remove(root, ["pt"])
-            self.assertFalse(any(file.exists() for file in piper_voices.model_paths(root, "pt")))
+            piper_voices.remove(root, ["he"])
+            self.assertFalse(any(file.exists() for file in piper_voices.model_paths(root, "he")))
             self.assertTrue(all(file.exists() for file in piper_voices.model_paths(root, "en")))
 
     def test_worker_reuses_models_and_limits_cache(self):
@@ -88,15 +93,25 @@ class VoiceManagerTests(unittest.TestCase):
                 for file in piper_voices.model_paths(root, language):
                     file.parent.mkdir(parents=True, exist_ok=True)
                     file.touch()
-            requests = [{"language": lang, "text": "test"} for lang in ("pt", "pt", "en", "ja", "pt")]
+            requests = [{"language": lang, "text": "test"} for lang in ("pt", "pt", "en", "ja", "he", "pt")]
+            requests[4]["text"] = "שלום"
             source = io.StringIO("".join(json.dumps(request) + "\n" for request in requests))
             output = io.StringIO()
             with patch.dict(sys.modules, {"piper_tts": types.SimpleNamespace(PiperVoice=FakeVoice)}):
                 piper_voices.voice_worker(root, source, output)
-            self.assertEqual(len(loads), 4)
+            self.assertEqual(len(loads), 5)
+            self.assertEqual(loads[3], "he_IL-saspeech-medium.onnx")
             self.assertEqual(loads[0], loads[-1])
-            self.assertEqual(len(output.getvalue().splitlines()), 5)
+            self.assertEqual(len(output.getvalue().splitlines()), 6)
             self.assertTrue(all("audio" in json.loads(line) for line in output.getvalue().splitlines()))
+
+    def test_worker_reports_missing_hebrew_voice(self):
+        source = io.StringIO(json.dumps({"language": "he", "text": "שלום"}) + "\n")
+        output = io.StringIO()
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.dict(sys.modules, {"piper_tts": types.SimpleNamespace(PiperVoice=object)}):
+            piper_voices.voice_worker(Path(directory), source, output)
+        self.assertIn("Voz HE não instalada", json.loads(output.getvalue())["error"])
 
     def test_worker_provides_written_pronunciation_without_a_voice_model(self):
         class FakePhonemizer:
