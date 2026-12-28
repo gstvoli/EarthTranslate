@@ -5,7 +5,7 @@ mod credentials;
 use std::{fs, io::{BufRead, BufReader, Read, Write}, path::PathBuf, process::{Child, ChildStdin, ChildStdout, Command, Stdio}, sync::{Arc, Mutex}, time::Duration};
 
 use credentials::CredentialStore;
-use reqwest::Client;
+use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tauri::menu::{Menu, MenuItem};
@@ -776,6 +776,51 @@ fn get_system_locale() -> Result<String, String> {
     }
 }
 
+fn google_translation_error(status: StatusCode, payload: &serde_json::Value) -> String {
+    const QUOTA_MESSAGE: &str = "O limite de uso foi atingido. Confira as cotas no projeto do Google Cloud.";
+
+    let error = &payload["error"];
+    let guidance = ["details", "errors"]
+        .into_iter()
+        .filter_map(|field| error[field].as_array())
+        .flatten()
+        .filter_map(|entry| entry["reason"].as_str())
+        // Exibir apenas mensagens conhecidas, sem repassar o corpo do provedor.
+        .find_map(|reason| match reason {
+            "SERVICE_DISABLED" | "accessNotConfigured" => {
+                Some("Ative a Cloud Translation API no projeto da chave.")
+            }
+            "BILLING_DISABLED" | "PROJECT_BILLING_DISABLED" | "billingNotEnabled" => {
+                Some("Verifique se o faturamento está ativo no projeto da chave.")
+            }
+            "API_KEY_SERVICE_BLOCKED" => {
+                Some("Em Restrições de API da chave, permita a Cloud Translation API.")
+            }
+            "API_KEY_HTTP_REFERRER_BLOCKED" | "API_KEY_IP_ADDRESS_BLOCKED"
+            | "API_KEY_ANDROID_APP_BLOCKED" | "API_KEY_IOS_APP_BLOCKED" => {
+                Some("As restrições de aplicativo da chave bloquearam a chamada. Use uma chave compatível com o EarthTranslate no Windows.")
+            }
+            "API_KEY_INVALID" | "API_KEY_EXPIRED" => {
+                Some("Cadastre uma chave de API válida nas configurações do EarthTranslate.")
+            }
+            "dailyLimitExceeded" | "userRateLimitExceeded" | "rateLimitExceeded"
+            | "QUOTA_EXCEEDED" | "RATE_LIMIT_EXCEEDED" => Some(QUOTA_MESSAGE),
+            _ => None,
+        })
+        .or(match status {
+            StatusCode::FORBIDDEN => Some(
+                "Acesso negado. No projeto da chave, confira se a Cloud Translation API e o faturamento estão ativos e se a chave permite chamadas do EarthTranslate.",
+            ),
+            StatusCode::TOO_MANY_REQUESTS => Some(QUOTA_MESSAGE),
+            _ => None,
+        });
+    let status = format!("O Google Cloud Translation retornou HTTP {}.", status.as_u16());
+    match guidance {
+        Some(message) => format!("{status} {message}"),
+        None => status,
+    }
+}
+
 async fn translate_with_google_cloud(
     state: &AppState,
     request: &TranslationRequest,
@@ -807,10 +852,8 @@ async fn translate_with_google_cloud(
 
     if !response.status().is_success() {
         let status = response.status();
-        let details = response.text().await.unwrap_or_default();
-        return Err(format!(
-            "O Google Cloud Translation retornou o status {status}. {details}",
-        ));
+        let payload = response.json::<serde_json::Value>().await.unwrap_or_default();
+        return Err(google_translation_error(status, &payload));
     }
 
     let payload = response
@@ -1006,6 +1049,52 @@ mod tests {
             "endpoint": "https://example.com/legacy",
         })).unwrap();
         assert_eq!(translation_endpoint(&legacy.provider).unwrap(), translation_endpoint(&request.provider).unwrap());
+    }
+
+    #[test]
+    fn google_access_denied_guides_user_without_exposing_provider_details() {
+        let payload = json!({"error": {
+            "message": "Permission denied on the service.",
+            "errors": [{"reason": "forbidden"}],
+            "details": [{
+                "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                "reason": "ACCESS_DENIED",
+                "metadata": {"service": "translate.googleapis.com"}
+            }],
+        }});
+        let message = google_translation_error(StatusCode::FORBIDDEN, &payload);
+        assert!(message.contains("HTTP 403"));
+        assert!(message.contains("Acesso negado"));
+        assert!(message.contains("faturamento"));
+        assert!(!message.contains("Permission denied"));
+        assert!(!message.contains("translate.googleapis.com"));
+    }
+
+    #[test]
+    fn google_reports_configuration_errors_and_legacy_quota_errors() {
+        let cases = [
+            ("details", "SERVICE_DISABLED", "Ative a Cloud Translation API"),
+            ("details", "BILLING_DISABLED", "faturamento está ativo"),
+            ("details", "API_KEY_SERVICE_BLOCKED", "Restrições de API"),
+            ("details", "API_KEY_HTTP_REFERRER_BLOCKED", "restrições de aplicativo"),
+            ("errors", "dailyLimitExceeded", "limite de uso foi atingido"),
+        ];
+        for (field, reason, guidance) in cases {
+            let payload = json!({"error": {(field): [{"reason": reason}]}});
+            let message = google_translation_error(StatusCode::FORBIDDEN, &payload);
+            assert!(message.contains(guidance), "{message}");
+            assert!(!message.contains("Acesso negado"));
+        }
+        assert!(google_translation_error(StatusCode::TOO_MANY_REQUESTS, &json!(null))
+            .contains("limite de uso foi atingido"));
+    }
+
+    #[test]
+    fn google_unrecognized_errors_use_only_the_http_status() {
+        assert_eq!(
+            google_translation_error(StatusCode::BAD_GATEWAY, &json!("Resposta inesperada")),
+            "O Google Cloud Translation retornou HTTP 502."
+        );
     }
 
     #[cfg(windows)]

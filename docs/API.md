@@ -99,4 +99,21 @@ envia `source`. Para detecção automática, esse campo é omitido conforme a AP
 do Google requer. Restrinja a chave no Google Cloud à Cloud Translation API e
 acompanhe a cobrança e as cotas do projeto.
 
+### HTTP 403 — acesso negado
+
+No Google Cloud Console, selecione o **projeto que criou a chave** e confira:
+
+1. A [Cloud Translation API](https://console.cloud.google.com/apis/library/translate.googleapis.com) está ativada.
+2. O [faturamento](https://console.cloud.google.com/billing) está ativo e vinculado ao mesmo projeto.
+3. Em [APIs e serviços → Credenciais](https://console.cloud.google.com/apis/credentials),
+   as **Restrições de API** da chave permitem a Cloud Translation API. O
+   EarthTranslate faz chamadas diretas do Windows; uma chave restrita a sites
+   (referenciadores HTTP), Android ou iOS não serve. Se usar restrição por IP,
+   autorize o IP público de saída da rede.
+
+O código `ACCESS_DENIED` do Google não identifica qual desses pontos falhou.
+Quando o Google informa um motivo específico, o app mostra a orientação
+correspondente sem exibir o JSON bruto. Um `403` com motivo de cota indica
+limite de uso em vez de falta de permissão.
+
 Textos enviados para qualquer provedor deixam o computador. Não use o serviço gratuito para conteúdo confidencial.
