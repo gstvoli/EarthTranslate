@@ -137,7 +137,7 @@ h2 { font-size: 1.6rem; }
 
 .icon-button:hover { background: rgba(236, 247, 226, .16); }
 
-.translator { display: grid; gap: 16px; grid-template-columns: 1fr 1fr; }
+.translator { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
 
 .panel {
   background: rgba(16, 35, 31, .84);
@@ -162,17 +162,6 @@ h2 { font-size: 1.6rem; }
 }
 
 .panel-heading > span:last-child { color: #95ad91; font-weight: 500; }
-
-.result-language-controls { display: flex; align-items: center; gap: 8px; }
-.swap-language-button {
-  display: grid;
-  flex: none;
-  font-size: 1.05rem;
-  height: 32px;
-  padding: 0;
-  place-items: center;
-  width: 32px;
-}
 
 textarea, .translation-output {
   background: transparent;
@@ -284,6 +273,17 @@ textarea::placeholder { color: #6f8476; }
 
 .secondary-button:hover:not(:disabled) { background: rgba(239, 245, 232, .15); }
 
+.swap-language-button {
+  align-self: center;
+  display: grid;
+  flex: none;
+  height: 36px;
+  justify-self: center;
+  padding: 0;
+  place-items: center;
+  width: 36px;
+}
+
 .text-button, .link-button {
   background: transparent;
   border: 0;
@@ -296,19 +296,21 @@ textarea::placeholder { color: #6f8476; }
 .statusbar { color: #94a890; font-size: .76rem; margin-top: 15px; min-height: 30px; }
 .link-button { color: #b8d8a5; }
 
-.compact-mode {
+.app-shell.compact-mode {
   min-height: 0;
   overflow: hidden;
-  padding: 16px;
+  padding: 12px 16px;
 }
 
 .compact-translator {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 6px;
   height: 100%;
   overflow: hidden;
 }
+
+.compact-translator .swap-language-button { height: 28px; width: 28px; }
 
 .compact-topbar {
   align-items: center;
@@ -328,7 +330,7 @@ textarea::placeholder { color: #6f8476; }
   align-items: center;
   display: grid;
   gap: 6px;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .compact-language-selects select {
@@ -464,7 +466,6 @@ select, .field input {
 
 @media (max-width: 720px) {
   .app-shell { padding: 18px; }
-  .app-shell.compact-mode { padding: 16px; }
   .translator, .settings-grid { grid-template-columns: 1fr; }
   .panel { min-height: 250px; }
   .app-metadata { flex-wrap: wrap; gap: 6px 12px; }

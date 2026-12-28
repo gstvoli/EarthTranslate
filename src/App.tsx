@@ -27,6 +27,7 @@ import { signalStartupReadyAfterPaint, startupReadyEvent } from "./lib/startup";
 import { ProviderSettingsFields, type ApiKeyStatus } from "./components/ProviderSettingsFields";
 import { SettingsInfo } from "./components/SettingsInfo";
 import { BusyLabel, StatusToast, TranslationLoading } from "./components/Feedback";
+import { SwapLanguagesButton } from "./components/SwapLanguagesButton";
 import { WrittenPronunciation } from "./components/WrittenPronunciation";
 import {
   defaultSettings,
@@ -554,18 +555,13 @@ export default function App() {
   }
 
   const swapButton = (
-    <button
-      type="button"
-      className="secondary-button swap-language-button"
-      aria-label="Inverter idiomas"
+    <SwapLanguagesButton
       title={swap ? "Inverter idiomas" : pendingDetection
         ? "Selecione um idioma de entrada ou traduza para detectá-lo"
         : "Escolha um idioma de entrada disponível e diferente do destino"}
       disabled={!canSwap}
       onClick={swapLanguages}
-    >
-      <span aria-hidden="true">⇄</span>
-    </button>
+    />
   );
   const sourcePronunciation = (
     <WrittenPronunciation
@@ -627,7 +623,6 @@ export default function App() {
               <option value="auto">Detectar idioma</option>
               {languageOptions.map((language) => <option key={language.value} value={language.value}>{language.label}</option>)}
             </select>
-            {swapButton}
             <select aria-label="Idioma de saída" value={settings.targetLanguage} onChange={(event) => updateTargetLanguage(event.target.value)}>
               {languageOptions.map((language) => <option key={language.value} value={language.value}>{language.label}</option>)}
             </select>
@@ -651,6 +646,7 @@ export default function App() {
             </div>
             {sourcePronunciation}
           </form>
+          {swapButton}
           <div className="compact-result">
             {isTranslating ? <TranslationLoading compact /> : (
               <div className="compact-result-content result-enter" key={translationRevision}>
@@ -717,19 +713,18 @@ export default function App() {
               </div>
             </section>
 
+            {swapButton}
+
             <section className="panel result-panel">
               <div className="panel-heading">
                 <span>Tradução</span>
-                <div className="result-language-controls">
-                  {swapButton}
-                  <select
-                    aria-label="Idioma de destino"
-                    value={settings.targetLanguage}
-                    onChange={(event) => updateTargetLanguage(event.target.value)}
-                  >
-                    {languageOptions.map((language) => <option key={language.value} value={language.value}>{language.label}</option>)}
-                  </select>
-                </div>
+                <select
+                  aria-label="Idioma de destino"
+                  value={settings.targetLanguage}
+                  onChange={(event) => updateTargetLanguage(event.target.value)}
+                >
+                  {languageOptions.map((language) => <option key={language.value} value={language.value}>{language.label}</option>)}
+                </select>
               </div>
               {isTranslating ? <TranslationLoading /> : (
                 <div key={translationRevision} className={`translation-details result-enter ${moreTranslations.length > 0 ? "has-more" : ""}`}>
