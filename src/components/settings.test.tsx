@@ -1,15 +1,15 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { TranslationProvider } from "../types";
-import { ProviderSettingsFields } from "./ProviderSettingsFields";
+import { ProviderSettingsFields, type ApiKeyStatus } from "./ProviderSettingsFields";
 import { SettingsInfo } from "./SettingsInfo";
 
-function providerMarkup(provider: TranslationProvider) {
+function providerMarkup(provider: TranslationProvider, apiKeyStatus: ApiKeyStatus = "missing") {
   return renderToStaticMarkup(
     <ProviderSettingsFields
       provider={provider}
       apiKeyInput=""
-      hasSavedApiKey={false}
+      apiKeyStatus={apiKeyStatus}
       onProviderChange={() => {}}
       onApiKeyChange={() => {}}
     />,
@@ -35,6 +35,15 @@ describe("campos do provedor", () => {
     for (const provider of ["mymemory", "googlecloud", "libretranslate"] as const) {
       expect(providerMarkup(provider).toLowerCase()).not.toContain("endpoint");
     }
+  });
+
+  it("distingue chave salva, chave ausente e falha de leitura", () => {
+    expect(providerMarkup("googlecloud", "saved")).toContain("Chave salva no banco local");
+    expect(providerMarkup("googlecloud", "missing")).toContain("Nenhuma chave salva");
+    const unavailable = providerMarkup("googlecloud", "unavailable");
+    expect(unavailable).toContain("Não foi possível consultar a chave salva");
+    expect(unavailable).not.toContain("Nenhuma chave salva");
+    expect(unavailable).toContain('aria-describedby="api-key-status"');
   });
 });
 

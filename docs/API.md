@@ -8,6 +8,20 @@ para LibreTranslate e Google Cloud Translation, não para MyMemory.
 O aplicativo reutiliza conexões HTTP entre traduções. Cada chamada tem um
 limite de 5 segundos para estabelecer a conexão e de 15 segundos no total.
 
+## Armazenamento das chaves
+
+No Windows, as chaves ficam em
+`%LOCALAPPDATA%\com.earthtranslate.desktop\credentials.sqlite3`. A tabela
+`translation_api_keys` guarda um valor criptografado por provedor. A DPAPI
+do Windows protege os valores para a conta que os salvou. Copiar o banco
+para outra conta ou computador não substitui o cadastro das chaves.
+
+Ao consultar um provedor sem chave no banco, o app importa uma chave antiga
+do Gerenciador de Credenciais do Windows se houver. Chaves que só existiam
+na memória da versão anterior precisam ser cadastradas novamente.
+O campo fica em branco ao reabrir as Configurações; a mensagem abaixo dele
+indica se há uma chave salva. Salvar com o campo vazio mantém a chave.
+
 ## MyMemory — padrão gratuito
 
 O MyMemory é o provedor padrão. Ele não exige chave de API:
@@ -53,22 +67,22 @@ Content-Type: application/json
   "source": "auto",
   "target": "pt",
   "format": "text",
-  "api_key": "chave-configurada-no-Windows-Credential-Manager"
+  "api_key": "CHAVE_CADASTRADA"
 }
 ```
 
-`api_key` só é incluído quando uma chave foi cadastrada. A chave não é exposta ao JavaScript da interface nem gravada no `localStorage`.
+`api_key` só é incluído quando uma chave foi cadastrada. O backend não devolve a chave salva à interface, e ela não é gravada no `localStorage`.
 
 O endpoint público do LibreTranslate atualmente exige chave de API. Sem ela, ele retorna `400 Bad Request` com a mensagem para criar uma chave no portal do LibreTranslate.
 
 ## Google Cloud Translation — API com cobrança por uso
 
 Ative a **Cloud Translation API** no projeto do Google Cloud e cadastre uma chave
-de API nas configurações do EarthTranslate. A chave é armazenada no Gerenciador
-de Credenciais do Windows, separadamente da chave do LibreTranslate.
+de API nas configurações do EarthTranslate. Ela é salva separadamente da chave
+do LibreTranslate.
 
 ```http
-POST https://translation.googleapis.com/language/translate/v2?key=CHAVE_GUARDADA_NO_WINDOWS
+POST https://translation.googleapis.com/language/translate/v2?key=CHAVE_CADASTRADA
 Content-Type: application/json
 ```
 

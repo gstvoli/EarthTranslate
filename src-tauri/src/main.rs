@@ -1,8 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::{collections::HashMap, fs, io::{BufRead, BufReader, Read, Write}, path::PathBuf, process::{Child, ChildStdin, ChildStdout, Command, Stdio}, sync::{Arc, Mutex}, time::Duration};
+mod credentials;
 
-use keyring::Entry;
+use std::{fs, io::{BufRead, BufReader, Read, Write}, path::PathBuf, process::{Child, ChildStdin, ChildStdout, Command, Stdio}, sync::{Arc, Mutex}, time::Duration};
+
+use credentials::CredentialStore;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -13,17 +15,13 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 const DEFAULT_GLOBAL_SHORTCUT: &str = "Ctrl+Alt+T";
 const DEFAULT_QUICK_TRANSLATE_SHORTCUT: &str = "Ctrl+Alt+Q";
-const CREDENTIAL_SERVICE: &str = "EarthTranslate";
-const LEGACY_CREDENTIAL_USER: &str = "translation-api-key";
-const LIBRETRANSLATE_CREDENTIAL_USER: &str = "translation-api-key-libretranslate";
-const GOOGLE_CLOUD_CREDENTIAL_USER: &str = "translation-api-key-googlecloud";
 const TRANSLATION_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const TRANSLATION_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 
 struct AppState {
     shortcuts: Mutex<NativeSettings>,
     window_presentation: Mutex<WindowPresentation>,
-    api_keys: Mutex<HashMap<String, String>>,
+    credentials: Result<CredentialStore, String>,
     translation_client: Client,
     voice_operation: Arc<Mutex<()>>,
     voice_worker: Arc<Mutex<Option<PiperWorker>>>,
@@ -472,46 +470,11 @@ fn register_shortcuts(app: &AppHandle, shortcuts: &NativeSettings) -> Result<(),
         .map_err(|error| format!("O atalho rápido não está disponível: {error}"))
 }
 
-fn credential_key(user: &str) -> Result<Option<String>, String> {
-    let entry = Entry::new(CREDENTIAL_SERVICE, user)
-        .map_err(|error| format!("Não foi possível abrir o cofre de credenciais: {error}"))?;
-    match entry.get_password() {
-        Ok(key) if !key.trim().is_empty() => Ok(Some(key)),
-        Ok(_) | Err(keyring::Error::NoEntry) => Ok(None),
-        Err(error) => Err(format!("Não foi possível ler a chave salva no Windows: {error}")),
-    }
-}
-
-fn credential_user_for_provider(provider: &str) -> Option<&'static str> {
-    match provider {
-        "libretranslate" => Some(LIBRETRANSLATE_CREDENTIAL_USER),
-        "googlecloud" => Some(GOOGLE_CLOUD_CREDENTIAL_USER),
-        _ => None,
-    }
-}
-
-fn translation_api_key(state: &AppState, provider: &str) -> Result<Option<String>, String> {
-    if let Some(key) = state
-        .api_keys
-        .lock()
-        .map_err(|_| "Não foi possível acessar a chave de API em memória.".to_string())?
-        .get(provider)
-        .cloned()
-    {
-        return Ok(Some(key));
-    }
-
-    let Some(user) = credential_user_for_provider(provider) else {
-        return Ok(None);
-    };
-    if let Some(key) = credential_key(user)? {
-        return Ok(Some(key));
-    }
-    if provider == "libretranslate" {
-        credential_key(LEGACY_CREDENTIAL_USER)
-    } else {
-        Ok(None)
-    }
+async fn translation_api_key(state: &AppState, provider: String) -> Result<Option<String>, String> {
+    let store = state.credentials.clone()?;
+    tauri::async_runtime::spawn_blocking(move || store.load(provider.trim()))
+        .await
+        .map_err(|_| "Não foi possível consultar a chave de API.".to_string())?
 }
 
 fn split_match_translations(
@@ -545,40 +508,20 @@ fn split_match_translations(
 }
 
 #[tauri::command]
-fn save_translation_api_key(
-    state: State<AppState>,
+async fn save_translation_api_key(
+    state: State<'_, AppState>,
     provider: String,
     api_key: String,
 ) -> Result<(), String> {
-    if api_key.trim().is_empty() {
-        return Err("Informe uma chave de API para salvá-la.".into());
-    }
-
-    let user = credential_user_for_provider(provider.trim()).ok_or_else(|| {
-        "O provedor selecionado não usa chave de API ou não é suportado.".to_string()
-    })?;
-    let entry = Entry::new(CREDENTIAL_SERVICE, user)
-        .map_err(|error| format!("Não foi possível abrir o cofre de credenciais: {error}"))?;
-    entry
-        .set_password(api_key.trim())
-        .map_err(|error| format!("Não foi possível salvar a chave de API: {error}"))?;
-    let saved_key = entry
-        .get_password()
-        .map_err(|error| format!("A chave foi gravada, mas não pôde ser confirmada: {error}"))?;
-    if saved_key.trim() != api_key.trim() {
-        return Err("A chave foi gravada, mas a confirmação do cofre falhou.".into());
-    }
-    state
-        .api_keys
-        .lock()
-        .map_err(|_| "Não foi possível manter a chave de API na sessão atual.".to_string())?
-        .insert(provider, saved_key);
-    Ok(())
+    let store = state.credentials.clone()?;
+    tauri::async_runtime::spawn_blocking(move || store.save(provider.trim(), &api_key))
+        .await
+        .map_err(|_| "Não foi possível salvar a chave de API.".to_string())?
 }
 
 #[tauri::command]
-fn has_translation_api_key(state: State<AppState>, provider: String) -> Result<bool, String> {
-    Ok(translation_api_key(&state, provider.trim())?.is_some())
+async fn has_translation_api_key(state: State<'_, AppState>, provider: String) -> Result<bool, String> {
+    Ok(translation_api_key(&state, provider).await?.is_some())
 }
 
 #[tauri::command]
@@ -772,7 +715,7 @@ async fn translate_with_libretranslate(
         "target": request.target,
         "format": "text"
     });
-    if let Some(api_key) = translation_api_key(state, "libretranslate")? {
+    if let Some(api_key) = translation_api_key(state, "libretranslate".into()).await? {
         body["api_key"] = json!(api_key);
     }
 
@@ -837,7 +780,7 @@ async fn translate_with_google_cloud(
     state: &AppState,
     request: &TranslationRequest,
 ) -> Result<TranslationResponse, String> {
-    let api_key = translation_api_key(state, "googlecloud")?.ok_or_else(|| {
+    let api_key = translation_api_key(state, "googlecloud".into()).await?.ok_or_else(|| {
         "Cadastre uma chave do Google Cloud Translation nas configurações antes de traduzir."
             .to_string()
     })?;
@@ -937,7 +880,8 @@ fn main() {
             app.manage(AppState {
                 shortcuts: Mutex::new(shortcuts),
                 window_presentation: Mutex::default(),
-                api_keys: Mutex::new(HashMap::new()),
+                credentials: app.path().app_local_data_dir().map(CredentialStore::new)
+                    .map_err(|_| "Não foi possível localizar a pasta do banco de chaves de API.".into()),
                 translation_client,
                 voice_operation: Arc::new(Mutex::new(())),
                 voice_worker: Arc::new(Mutex::new(None)),

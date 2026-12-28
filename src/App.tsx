@@ -23,7 +23,7 @@ import { smoothSettingsWheel } from "./lib/settingsScroll";
 import { providerRequiresApiKey } from "./lib/providers";
 import { baseLanguageCode, languageOptions, selectTranslationLanguage, type LanguageField } from "./lib/languages";
 import { signalStartupReadyAfterPaint, startupReadyEvent } from "./lib/startup";
-import { ProviderSettingsFields } from "./components/ProviderSettingsFields";
+import { ProviderSettingsFields, type ApiKeyStatus } from "./components/ProviderSettingsFields";
 import { SettingsInfo } from "./components/SettingsInfo";
 import { BusyLabel, StatusToast, TranslationLoading } from "./components/Feedback";
 import {
@@ -94,7 +94,9 @@ export default function App() {
   const [draftSettings, setDraftSettings] = useState<Settings>(settings);
   const [showSettings, setShowSettings] = useState(false);
   const [apiKeyInput, setApiKeyInput] = useState("");
-  const [hasSavedApiKey, setHasSavedApiKey] = useState(false);
+  const [apiKeyStatus, setApiKeyStatus] = useState<ApiKeyStatus>("checking");
+  const [settingsError, setSettingsError] = useState("");
+  const [savingSettings, setSavingSettings] = useState(false);
   const [voiceStatus, setVoiceStatus] = useState<Partial<Record<VoiceLanguage, boolean>>>({});
   const [showVoiceSetup, setShowVoiceSetup] = useState(() => localStorage.getItem(voiceSetupKey) !== "done");
   const [voiceBusy, setVoiceBusy] = useState("");
@@ -182,24 +184,22 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!showSettings || !providerRequiresApiKey(draftSettings.provider)) {
-      setHasSavedApiKey(false);
-      return;
-    }
+    if (!showSettings || savingSettings || !providerRequiresApiKey(draftSettings.provider)) return;
 
     let isActive = true;
+    setApiKeyStatus("checking");
     void invoke<boolean>("has_translation_api_key", { provider: draftSettings.provider })
       .then((hasKey) => {
-        if (isActive) setHasSavedApiKey(hasKey);
+        if (isActive) setApiKeyStatus(hasKey ? "saved" : "missing");
       })
       .catch(() => {
-        if (isActive) setHasSavedApiKey(false);
+        if (isActive) setApiKeyStatus("unavailable");
       });
 
     return () => {
       isActive = false;
     };
-  }, [showSettings, draftSettings.provider]);
+  }, [showSettings, draftSettings.provider, savingSettings]);
 
   async function refreshVoices() {
     try {
@@ -452,6 +452,7 @@ export default function App() {
 
   async function saveSettings() {
     setShowSavedSettingsNotice(false);
+    setSettingsError("");
     const shortcuts = [
       draftSettings.globalShortcut,
       draftSettings.quickTranslateShortcut,
@@ -461,11 +462,12 @@ export default function App() {
     ];
     const validationError = validateShortcutConfiguration(shortcuts);
     if (validationError) {
-      setError(validationError);
+      setSettingsError(validationError);
       return;
     }
 
     let savedApiKey = false;
+    setSavingSettings(true);
     try {
       if (providerRequiresApiKey(draftSettings.provider) && apiKeyInput.trim()) {
         await invoke("save_translation_api_key", {
@@ -473,7 +475,8 @@ export default function App() {
           apiKey: apiKeyInput.trim(),
         });
         savedApiKey = true;
-        setHasSavedApiKey(true);
+        setApiKeyInput("");
+        setApiKeyStatus("saved");
       }
       await invoke("set_global_shortcuts", {
         globalShortcut: draftSettings.globalShortcut,
@@ -488,9 +491,11 @@ export default function App() {
       setShowSavedSettingsNotice(true);
     } catch (reason) {
       const prefix = savedApiKey
-        ? "A chave foi salva no Windows, mas as demais configurações não puderam ser aplicadas"
+        ? "A chave foi salva no banco local, mas as demais configurações não puderam ser aplicadas"
         : "Não foi possível salvar as configurações";
-      setError(`${prefix}: ${String(reason)}`);
+      setSettingsError(`${prefix}: ${String(reason)}`);
+    } finally {
+      setSavingSettings(false);
     }
   }
 
@@ -515,7 +520,8 @@ export default function App() {
   function updateProvider(provider: TranslationProvider) {
     // Nunca reaproveitar uma chave digitada para outro provedor.
     setApiKeyInput("");
-    setHasSavedApiKey(false);
+    setApiKeyStatus("checking");
+    setSettingsError("");
     setDraftSettings({ ...draftSettings, provider });
   }
 
@@ -558,6 +564,8 @@ export default function App() {
 
   function closeSettings() {
     setApiKeyInput("");
+    setApiKeyStatus("checking");
+    setSettingsError("");
     setShowSettings(false);
   }
 
@@ -781,7 +789,7 @@ export default function App() {
                 <p className="eyebrow">PREFERÊNCIAS</p>
                 <h2 id="settings-title">Configurações</h2>
               </div>
-              <button className="icon-button" type="button" aria-label="Fechar configurações" onClick={closeSettings}>
+              <button className="icon-button" type="button" aria-label="Fechar configurações" disabled={savingSettings} onClick={closeSettings}>
                 ×
               </button>
             </div>
@@ -832,7 +840,8 @@ export default function App() {
               <ProviderSettingsFields
                 provider={draftSettings.provider}
                 apiKeyInput={apiKeyInput}
-                hasSavedApiKey={hasSavedApiKey}
+                apiKeyStatus={apiKeyStatus}
+                disabled={savingSettings}
                 onProviderChange={updateProvider}
                 onApiKeyChange={setApiKeyInput}
               />
@@ -869,16 +878,19 @@ export default function App() {
               <span>Atualizado em {appMetadata?.commitDate ?? "…"}</span>
               <span>Commit {appMetadata?.commit ?? "…"}</span>
             </div>
+            {settingsError && <p className="settings-note" role="alert">{settingsError}</p>}
             <div className="modal-actions">
               <div className="settings-secondary-actions">
-                <button className="secondary-button" type="button" onClick={() => { setDraftSettings(defaultSettings); setApiKeyInput(""); setHasSavedApiKey(false); }}>
+                <button className="secondary-button" type="button" disabled={savingSettings} onClick={() => { setDraftSettings(defaultSettings); setApiKeyInput(""); setSettingsError(""); }}>
                   Restaurar padrões
                 </button>
                 <SettingsInfo />
               </div>
               <div>
-                <button className="text-button cancel-button" type="button" onClick={closeSettings}>Cancelar</button>
-                <button className="primary-button" type="button" onClick={() => void saveSettings()}>Salvar</button>
+                <button className="text-button cancel-button" type="button" disabled={savingSettings} onClick={closeSettings}>Cancelar</button>
+                <button className="primary-button" type="button" disabled={savingSettings} aria-busy={savingSettings} onClick={() => void saveSettings()}>
+                  {savingSettings ? <BusyLabel>Salvando...</BusyLabel> : "Salvar"}
+                </button>
               </div>
             </div>
           </div>
