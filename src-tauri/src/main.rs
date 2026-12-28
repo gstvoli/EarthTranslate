@@ -154,7 +154,7 @@ async fn manage_piper(
             "install" | "remove" | "speak" | "pronunciation" => {
                 let lang = language.as_deref().ok_or("Informe o idioma.")?;
                 let supported = if action == "pronunciation" {
-                    matches!(lang, "pt" | "en" | "ja" | "es" | "fr" | "de" | "it")
+                    matches!(lang, "pt" | "en" | "ja" | "es" | "fr" | "de" | "it" | "he")
                 } else {
                     matches!(lang, "pt" | "en" | "ja" | "he")
                 };

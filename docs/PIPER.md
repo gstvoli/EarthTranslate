@@ -32,9 +32,9 @@ está em execução e conserva até duas vozes carregadas em memória. A primeir
 reprodução de cada voz pode demorar mais; ao instalar ou remover uma voz, o
 motor é reiniciado para liberar os arquivos.
 
-Para textos de entrada de até três palavras, o aplicativo mostra uma leitura
-aproximada abaixo do **texto original**, nos modos padrão e compacto, nunca
-abaixo da tradução. Em **Configurações → Seu idioma para a pronúncia escrita**,
+O aplicativo mostra uma leitura aproximada abaixo do **texto original** e da
+**tradução**, nos modos padrão e compacto, para cada texto com até três palavras.
+Em **Configurações → Seu idioma para a pronúncia escrita**,
 escolha o idioma de quem está lendo: português, inglês, espanhol, francês,
 alemão, italiano ou japonês (katakana). O padrão lê o idioma/região do Windows;
 quando não houver perfil correspondente, usa inglês, indicado na configuração.
@@ -46,15 +46,16 @@ uma aproximação: sons sem equivalente no idioma do usuário não são preserva
 exatamente; use o áudio para conferir. Símbolos não reconhecidos resultam em
 leitura indisponível, em vez de exibir IPA ou uma conversão parcial.
 Para japonês, o OpenJTalk fornece a leitura kana; o WanaKana (MIT) auxilia
-na adaptação para os demais idiomas.
+na adaptação para os demais idiomas. Para hebraico, o Piper inclui um
+fonetizador que pode estimar as vogais mesmo quando o texto não tem sinais vocálicos.
 
 É necessário instalar pelo menos uma voz offline para criar o ambiente Piper
 e, para japonês, a voz japonesa para instalar o OpenJTalk. Com o idioma de
 entrada explícito, a leitura funciona offline após uma pausa na digitação,
 sem precisar traduzir. Em **Detectar idioma**, é preciso traduzir primeiro
 para obter o idioma de origem do provedor. Editar o texto invalida a detecção
-anterior. O recurso de pronúncia não faz chamadas adicionais ao Google.
-Para textos originais em hebraico, use a reprodução de áudio.
+anterior. A leitura da tradução usa o idioma em que ela foi gerada e não faz
+chamadas adicionais ao provedor.
 
 O Piper 1.9.0 é GPL-3.0-or-later. Cada voz tem termos próprios: a voz japonesa
 Hi-Fi Captain usa uma base de dados CC BY-NC-SA 4.0, e a voz hebraica SASpeech usa

@@ -16,8 +16,34 @@ export function baseLanguageCode(language?: string): string | undefined {
 
 export type LanguagePair = { sourceLanguage: string; targetLanguage: string };
 export type LanguageField = "source" | "target";
+export type SourceDetection = { text: string; language: string };
+export type TranslatedText = {
+  text: string;
+  language: string;
+  sourceText: string;
+  sourceLanguage: string;
+};
 const targetLanguages: readonly string[] = languageOptions.map((language) => language.value);
 const sourceLanguages = ["auto", ...targetLanguages];
+
+export function getDetectedLanguage(text: string, detection?: SourceDetection): string | undefined {
+  return detection?.text === text.trim() ? detection.language : undefined;
+}
+
+export function prepareTranslationSwap(
+  pair: LanguagePair, text: string, detectedLanguage?: string, translated?: TranslatedText,
+): { pair: LanguagePair; text: string } | null {
+  const source = pair.sourceLanguage === "auto" ? baseLanguageCode(detectedLanguage) : pair.sourceLanguage;
+  const target = pair.targetLanguage;
+  if (!source || source === target || !targetLanguages.includes(source) || !targetLanguages.includes(target)) return null;
+
+  const matchesCurrentInput = translated?.sourceText === text.trim()
+    && translated.sourceLanguage === pair.sourceLanguage && translated.language === target;
+  return {
+    pair: { sourceLanguage: target, targetLanguage: source },
+    text: matchesCurrentInput && translated.text.trim() ? translated.text : text,
+  };
+}
 
 function adjacentLanguage(languages: readonly string[], value: string, direction: 1 | -1): string {
   const index = languages.indexOf(value);

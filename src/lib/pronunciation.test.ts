@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   formatPronunciation,
-  getSourcePronunciationTarget,
+  getPronunciationTarget,
   isShortPronunciationText,
   normalizePronunciationPreference,
   pronunciationLanguages,
@@ -46,15 +46,24 @@ describe("pronúncia escrita", () => {
     expect(normalizePronunciationPreference("PT_br")).toBe("pt");
   });
 
-  it("gera leitura do texto original, com ou sem tradução", () => {
-    expect(getSourcePronunciationTarget(" thought ", "en")).toEqual({ text: "thought", language: "en" });
-    expect(getSourcePronunciationTarget("thought", "auto")).toBeNull();
-    expect(getSourcePronunciationTarget("thought", "auto", { text: "thought", language: "en-US" }))
+  it("seleciona textos curtos com idioma conhecido, no original ou na tradução", () => {
+    expect(getPronunciationTarget(" thought ", "en")).toEqual({ text: "thought", language: "en" });
+    expect(getPronunciationTarget("thought")).toBeNull();
+    expect(getPronunciationTarget("thought", "en-US"))
       .toEqual({ text: "thought", language: "en" });
-    // Uma resposta antiga não pode aplicar o idioma detectado a um texto novo.
-    expect(getSourcePronunciationTarget("hello", "auto", { text: "thought", language: "en" })).toBeNull();
-    expect(getSourcePronunciationTarget("this is four words", "en")).toBeNull();
-    expect(getSourcePronunciationTarget("hello", "xx")).toBeNull();
+    expect(getPronunciationTarget("this is four words", "en")).toBeNull();
+    expect(getPronunciationTarget("hello", "xx")).toBeNull();
+  });
+
+  it("mostra a pronúncia aproximada do hebraico nos perfis atuais", () => {
+    expect(getPronunciationTarget("שָׁלוֹם עוֹלָם", "iw-IL"))
+      .toEqual({ text: "שָׁלוֹם עוֹלָם", language: "he" });
+    expect(formatPronunciation("ʃˈalom ʔˈolam", "he", "pt")).toBe("XA-lôm Ô-lam");
+    for (const { value: reading } of pronunciationLanguages) {
+      const result = formatPronunciation("χˈeveʁ", "he", reading);
+      expect(result).not.toBe("");
+      expect(result).not.toMatch(/[χˈʁ]/u);
+    }
   });
 
   it("oferece leituras sem IPA nos sete perfis de idioma", () => {

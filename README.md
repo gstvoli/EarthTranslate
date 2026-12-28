@@ -74,6 +74,11 @@ O atalho global deverá ser configurável e detectar conflitos com o sistema ou 
 A janela é dimensionada antes de aparecer ao abrir os modos padrão e compacto.
 O modo compacto também exibe os nomes completos dos idiomas.
 
+Use **⇄ Inverter idiomas** para trocar a entrada e o destino. Se a tradução
+exibida for do texto atual e desses idiomas, ela passa para a entrada. Clique
+em **Traduzir** para pedir a tradução na nova direção. Com **Detectar idioma**,
+traduza primeiro ou selecione o idioma de entrada manualmente.
+
 ## Configurações
 
 A página de configurações tem rolagem suave, respeitando a preferência de
@@ -82,7 +87,7 @@ movimento reduzido do sistema.
 A tela de configurações permitirá:
 
 - Escolher se fechar a janela mantém o app na bandeja do Windows ou encerra o app.
-- Definir seu idioma de leitura para a pronúncia aproximada do texto original
+- Definir seu idioma de leitura para a pronúncia aproximada do original e da tradução
   (por padrão, idioma/região do Windows).
 - Alterar o atalho global de mostrar/ocultar a aplicação.
 - Definir atalhos internos para traduzir, copiar o resultado e ocultar a janela.

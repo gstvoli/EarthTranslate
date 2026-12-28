@@ -143,6 +143,32 @@ class VoiceManagerTests(unittest.TestCase):
         self.assertEqual(responses[1]["pronunciation"], "ニホンゴ")
         self.assertIn("error", responses[2])
 
+    def test_hebrew_pronunciation_reuses_the_built_in_phonemizer(self):
+        calls = []
+
+        class FakeHebrewPhonemizer:
+            def __init__(self):
+                calls.append("init")
+
+            def phonemize(self, text):
+                calls.append(text)
+                return [list("ʃˈalom")]
+
+        modules = {
+            "piper_tts": types.SimpleNamespace(PiperVoice=object),
+            "piper_tts.phonemize_hebrew": types.SimpleNamespace(HebrewPhonemizer=FakeHebrewPhonemizer),
+        }
+        request = {"operation": "pronunciation", "language": "he", "text": "שלום"}
+        source = io.StringIO((json.dumps(request) + "\n") * 2)
+        output = io.StringIO()
+        with tempfile.TemporaryDirectory() as directory, patch.dict(sys.modules, modules):
+            piper_voices.voice_worker(Path(directory), source, output)
+        self.assertEqual(calls, ["init", "שלום", "שלום"])
+        self.assertEqual(
+            [json.loads(line) for line in output.getvalue().splitlines()],
+            [{"pronunciation": "ʃˈalom", "format": "ipa"}] * 2,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,3 +1,4 @@
+import { baseLanguageCode } from "./languages";
 import { respellIpa, respellKana } from "./respelling";
 
 export const pronunciationLanguages = [
@@ -11,21 +12,21 @@ export const pronunciationLanguages = [
 ] as const;
 export type PronunciationLanguage = (typeof pronunciationLanguages)[number]["value"];
 export type PronunciationPreference = "system" | PronunciationLanguage;
-export type SourceDetection = { text: string; language: string };
+export type PronunciationTarget = { text: string; language: PronunciationLanguage | "he" };
 
-function supportedLanguage(value: string): PronunciationLanguage | undefined {
-  const base = value.toLowerCase().split(/[-_]/)[0];
+function supportedReadingLanguage(value: string): PronunciationLanguage | undefined {
+  const base = baseLanguageCode(value);
   return pronunciationLanguages.find((language) => language.value === base)?.value;
 }
 
 export function normalizePronunciationPreference(value: unknown): PronunciationPreference {
-  return typeof value === "string" ? supportedLanguage(value) ?? "system" : "system";
+  return typeof value === "string" ? supportedReadingLanguage(value) ?? "system" : "system";
 }
 
 export function resolvePronunciationLanguage(
   preference: PronunciationPreference, systemLocale: string,
 ): PronunciationLanguage {
-  return preference === "system" ? supportedLanguage(systemLocale) ?? "en" : preference;
+  return preference === "system" ? supportedReadingLanguage(systemLocale) ?? "en" : preference;
 }
 
 type Segment = { isWordLike?: boolean };
@@ -40,28 +41,25 @@ export function isShortPronunciationText(text: string, language: string): boolea
   if (!value || [...value].length > 120) return false;
   const Segmenter = (Intl as unknown as { Segmenter?: SegmenterConstructor }).Segmenter;
   if (Segmenter) {
-    const segments = new Segmenter(supportedLanguage(language) ?? "en", { granularity: "word" }).segment(value);
+    const locale = language === "he" ? "he" : supportedReadingLanguage(language) ?? "en";
+    const segments = new Segmenter(locale, { granularity: "word" }).segment(value);
     let count = 0;
     for (const segment of segments) {
       if (segment.isWordLike && ++count > 3) return false;
     }
     return count > 0;
   }
-  const words = value.match(/[\p{L}\p{N}]+(?:['’\-][\p{L}\p{N}]+)*/gu) ?? [];
+  const words = value.match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*(?:['’\-][\p{L}\p{N}][\p{L}\p{N}\p{M}]*)*/gu) ?? [];
   // Sem segmentador japonês, aplicar limite conservador de tamanho.
   if (language === "ja" && [...value].length > 18) return false;
   return words.length > 0 && words.length <= 3;
 }
 
-export function getSourcePronunciationTarget(
-  text: string, sourceLanguage: string, detectedSource?: SourceDetection,
-): { text: string; language: PronunciationLanguage } | null {
+export function getPronunciationTarget(text: string, language?: string): PronunciationTarget | null {
   const content = text.trim();
-  const source = sourceLanguage === "auto"
-    ? detectedSource?.text === content ? detectedSource.language : ""
-    : sourceLanguage;
-  const language = supportedLanguage(source);
-  return language && isShortPronunciationText(content, language) ? { text: content, language } : null;
+  const base = baseLanguageCode(language);
+  const supported = base === "he" ? base : supportedReadingLanguage(base ?? "");
+  return supported && isShortPronunciationText(content, supported) ? { text: content, language: supported } : null;
 }
 
 export function formatPronunciation(
@@ -69,5 +67,8 @@ export function formatPronunciation(
 ): string {
   const result = value.trim();
   if (!result) return "";
-  return sourceLanguage === "ja" ? respellKana(result, readingLanguage) : respellIpa(result, readingLanguage);
+  if (sourceLanguage === "ja") return respellKana(result, readingLanguage);
+  // Aproximar o χ pelo som de x e omitir a oclusão glotal no hebraico.
+  const ipa = sourceLanguage === "he" ? result.replace(/χ/g, "x").replace(/ʦ/g, "ts").replace(/ʔ/g, "") : result;
+  return respellIpa(ipa, readingLanguage);
 }

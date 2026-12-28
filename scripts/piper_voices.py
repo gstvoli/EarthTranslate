@@ -155,7 +155,8 @@ def voice_worker(root, source=sys.stdin, output=sys.stdout):
     from piper_tts import PiperVoice
 
     loaded = OrderedDict()
-    phonemizer = None
+    espeak_phonemizer = None
+    hebrew_phonemizer = None
     for line in source:
         try:
             request = json.loads(line)
@@ -164,7 +165,7 @@ def voice_worker(root, source=sys.stdin, output=sys.stdout):
             operation = request.get("operation", "speak")
             if operation not in ("speak", "pronunciation"):
                 raise ValueError("Operação de voz não suportada.")
-            if language not in (VOICES if operation == "speak" else (*PHONETIC_VOICES, "ja")):
+            if language not in (VOICES if operation == "speak" else (*PHONETIC_VOICES, "ja", "he")):
                 raise ValueError("Idioma de voz não suportado.")
             if not isinstance(text, str) or not text.strip() or len(text.encode("utf-8")) > 20_000:
                 raise ValueError("Informe um texto de até 20.000 bytes para ouvir.")
@@ -174,14 +175,20 @@ def voice_worker(root, source=sys.stdin, output=sys.stdout):
                         import pyopenjtalk
                     except ImportError as error:
                         raise RuntimeError(
-                            "Instale a voz japonesa nas configurações para gerar romaji offline."
+                            "Instale a voz japonesa nas configurações para gerar a pronúncia offline."
                         ) from error
                     result = {"pronunciation": pyopenjtalk.g2p(text, kana=True), "format": "kana"}
                 else:
-                    if phonemizer is None:
-                        from piper_tts.phonemize_espeak import ESPEAK_DATA_DIR, EspeakPhonemizer
-                        phonemizer = EspeakPhonemizer(ESPEAK_DATA_DIR)
-                    parts = phonemizer.phonemize(PHONETIC_VOICES[language], text)
+                    if language == "he":
+                        if hebrew_phonemizer is None:
+                            from piper_tts.phonemize_hebrew import HebrewPhonemizer
+                            hebrew_phonemizer = HebrewPhonemizer()
+                        parts = hebrew_phonemizer.phonemize(text)
+                    else:
+                        if espeak_phonemizer is None:
+                            from piper_tts.phonemize_espeak import ESPEAK_DATA_DIR, EspeakPhonemizer
+                            espeak_phonemizer = EspeakPhonemizer(ESPEAK_DATA_DIR)
+                        parts = espeak_phonemizer.phonemize(PHONETIC_VOICES[language], text)
                     result = {"pronunciation": " ".join("".join(part).strip() for part in parts).strip(), "format": "ipa"}
                 print(json.dumps(result), file=output, flush=True)
                 continue

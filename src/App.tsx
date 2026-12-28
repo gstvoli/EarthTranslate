@@ -9,23 +9,25 @@ import {
   validateShortcutConfiguration,
 } from "./lib/shortcuts";
 import {
-  formatPronunciation,
-  getSourcePronunciationTarget,
+  getPronunciationTarget,
   isShortPronunciationText,
   pronunciationLanguages,
   resolvePronunciationLanguage,
   type PronunciationPreference,
-  type SourceDetection,
 } from "./lib/pronunciation";
 import { themes, type Theme } from "./lib/themes";
 import { parseSettings } from "./lib/settings";
 import { smoothSettingsWheel } from "./lib/settingsScroll";
 import { providerRequiresApiKey } from "./lib/providers";
-import { baseLanguageCode, languageOptions, selectTranslationLanguage, type LanguageField } from "./lib/languages";
+import {
+  baseLanguageCode, getDetectedLanguage, languageOptions, prepareTranslationSwap,
+  selectTranslationLanguage, type LanguageField, type SourceDetection, type TranslatedText,
+} from "./lib/languages";
 import { signalStartupReadyAfterPaint, startupReadyEvent } from "./lib/startup";
 import { ProviderSettingsFields, type ApiKeyStatus } from "./components/ProviderSettingsFields";
 import { SettingsInfo } from "./components/SettingsInfo";
 import { BusyLabel, StatusToast, TranslationLoading } from "./components/Feedback";
+import { WrittenPronunciation } from "./components/WrittenPronunciation";
 import {
   defaultSettings,
   Settings,
@@ -38,6 +40,7 @@ const settingsKey = "earthtranslate.settings";
 const voiceSetupKey = "earthtranslate.voice-setup-offered";
 type Layout = "standard" | "compact";
 type WindowOpening = { id: number; layout: Layout };
+type DisplayedTranslation = TranslatedText & Pick<TranslationResponse, "alternativeTranslations" | "moreTranslations">;
 type VoiceProgress = {
   language: VoiceLanguage;
   phase: string;
@@ -105,34 +108,27 @@ export default function App() {
   const [playingVoice, setPlayingVoice] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [text, setText] = useState("");
-  const [translated, setTranslated] = useState<{ text: string; language: string }>();
+  const [translated, setTranslated] = useState<DisplayedTranslation>();
   const translation = translated?.text ?? "";
   const translationLanguage = translated?.language;
   const translationDirection = translationLanguage === "he" ? "rtl" : undefined;
+  const alternativeTranslations = translated?.alternativeTranslations ?? [];
+  const moreTranslations = translated?.moreTranslations ?? [];
   const [translationRevision, setTranslationRevision] = useState(0);
   const [systemLocale, setSystemLocale] = useState(() => navigator.language || "en");
-  const [pronunciation, setPronunciation] = useState({ key: "", value: "", hint: "" });
   const [pronunciationRevision, setPronunciationRevision] = useState(0);
   const [detectedSource, setDetectedSource] = useState<SourceDetection>();
-  const detectedLanguage = detectedSource?.text === text.trim() ? detectedSource.language : undefined;
+  const detectedLanguage = getDetectedLanguage(text, detectedSource);
   const sourceTextLanguage = settings.sourceLanguage === "auto"
     ? baseLanguageCode(detectedLanguage)
     : settings.sourceLanguage;
   const sourceTextDirection = sourceTextLanguage === "he" ? "rtl"
     : settings.sourceLanguage === "auto" ? "auto" : undefined;
   const readingLanguage = resolvePronunciationLanguage(settings.pronunciationLanguage, systemLocale);
-  const readingLanguageLabel = pronunciationLanguages.find((language) => language.value === readingLanguage)!.label;
-  const pronunciationTarget = getSourcePronunciationTarget(text, settings.sourceLanguage, detectedSource);
-  const pronunciationKey = JSON.stringify([
-    text.trim(),
-    settings.sourceLanguage === "auto" ? detectedLanguage ?? "auto" : settings.sourceLanguage,
-    readingLanguage,
-  ]);
-  const writtenPronunciation = pronunciation.key === pronunciationKey ? pronunciation.value : "";
-  const pronunciationHint = pronunciation.key === pronunciationKey ? pronunciation.hint : "";
-  const [alternativeTranslations, setAlternativeTranslations] = useState<string[]>([]);
-  const [moreTranslations, setMoreTranslations] = useState<string[]>([]);
+  const pendingDetection = settings.sourceLanguage === "auto" && !detectedLanguage;
+  const swap = prepareTranslationSwap(settings, text, detectedLanguage, translated);
   const [isTranslating, setIsTranslating] = useState(false);
+  const canSwap = !!swap && !isTranslating && voiceBusy !== "speak";
   const [error, setError] = useState("");
   const [copyFeedback, setCopyFeedback] = useState("");
   const [showSavedSettingsNotice, setShowSavedSettingsNotice] = useState(false);
@@ -348,8 +344,6 @@ export default function App() {
         setText("");
         setTranslated(undefined);
         setDetectedSource(undefined);
-        setAlternativeTranslations([]);
-        setMoreTranslations([]);
         setError("");
       }
     };
@@ -369,48 +363,6 @@ export default function App() {
     if (openingId) void invoke("complete_window_open", { id: openingId });
   }, [openingId]);
 
-  useEffect(() => {
-    let active = true;
-    const key = pronunciationKey;
-    setPronunciation({ key, value: "", hint: "" });
-    if (!pronunciationTarget) {
-      if (settings.sourceLanguage === "auto" && !detectedLanguage && isShortPronunciationText(text, "en")) {
-        setPronunciation({
-          key, value: "",
-          hint: "Selecione o idioma de entrada ou traduza para detectar o idioma e mostrar a pronúncia.",
-        });
-      }
-      return () => { active = false; };
-    }
-
-    const { text: sourceText, language } = pronunciationTarget;
-    // Esperar uma pausa na digitação; não enviar cada tecla ao processo Piper.
-    const timer = window.setTimeout(() => {
-      setPronunciation({ key, value: "", hint: "Preparando pronúncia aproximada..." });
-      void invoke<string>("manage_piper", { action: "pronunciation", language, text: sourceText })
-        .then((result) => {
-          if (!active) return;
-          const formatted = formatPronunciation(result, language, readingLanguage);
-          setPronunciation({ key, value: formatted, hint: formatted ? "" : "Pronúncia aproximada indisponível para este texto." });
-        })
-        .catch((reason) => {
-          if (!active) return;
-          const message = String(reason);
-          const missingRuntime = message.includes("Instale uma voz Piper");
-          const missingJapanese = message.includes("Instale a voz japonesa");
-          setPronunciation({
-            key, value: "",
-            hint: missingRuntime || missingJapanese
-              ? language === "ja"
-                ? "Para ver a pronúncia offline, instale a voz japonesa nas configurações."
-                : "Para ver a pronúncia offline, instale uma voz nas configurações."
-              : "Não foi possível gerar a pronúncia aproximada. Tente novamente ou confira as vozes nas configurações.",
-          });
-        });
-    }, 350);
-    return () => { active = false; window.clearTimeout(timer); };
-  }, [pronunciationKey, pronunciationRevision]);
-
   async function translate(event?: FormEvent) {
     event?.preventDefault();
     const content = text.trim();
@@ -428,11 +380,13 @@ export default function App() {
           provider: settings.provider,
         },
       });
-      setTranslated({ text: result.translatedText, language: settings.targetLanguage });
+      setTranslated({
+        text: result.translatedText, language: settings.targetLanguage,
+        sourceText: content, sourceLanguage: settings.sourceLanguage,
+        alternativeTranslations: result.alternativeTranslations, moreTranslations: result.moreTranslations,
+      });
       setTranslationRevision((revision) => revision + 1);
       setDetectedSource(result.detectedLanguage ? { text: content, language: result.detectedLanguage } : undefined);
-      setAlternativeTranslations(result.alternativeTranslations);
-      setMoreTranslations(result.moreTranslations);
     } catch (reason) {
       setError(`Não foi possível traduzir o texto. ${String(reason)}`);
     } finally {
@@ -513,6 +467,21 @@ export default function App() {
     localStorage.setItem(settingsKey, JSON.stringify(nextSettings));
   }
 
+  function swapLanguages() {
+    if (!swap || !canSwap) return;
+    const nextSettings = { ...settings, ...swap.pair };
+    audioRef.current?.pause();
+    audioRef.current = null;
+    setPlayingVoice(false);
+    setText(layout === "compact" ? swap.text.replace(/[\r\n]+/g, " ") : swap.text);
+    setDetectedSource(undefined);
+    setTranslated(undefined);
+    setCopyFeedback("");
+    setError("");
+    setSettings(nextSettings);
+    localStorage.setItem(settingsKey, JSON.stringify(nextSettings));
+  }
+
   function updateDraftLanguage(field: LanguageField, value: string) {
     setDraftSettings((current) => ({ ...current, ...selectTranslationLanguage(current, field, value) }));
   }
@@ -584,12 +553,37 @@ export default function App() {
     }
   }
 
-  const pronunciationLine = (writtenPronunciation || pronunciationHint) && (
-    <p className="written-pronunciation" role="status" title="Leitura aproximada, não exata. Sílabas tônicas em maiúsculas. Sons sem equivalente no seu idioma são aproximados; confirme pelo áudio.">
-      {writtenPronunciation
-        ? <>Pronúncia aproximada ({readingLanguageLabel}): <span lang={readingLanguage}>{writtenPronunciation}</span></>
-        : pronunciationHint}
-    </p>
+  const swapButton = (
+    <button
+      type="button"
+      className="secondary-button swap-language-button"
+      aria-label="Inverter idiomas"
+      title={swap ? "Inverter idiomas" : pendingDetection
+        ? "Selecione um idioma de entrada ou traduza para detectá-lo"
+        : "Escolha um idioma de entrada disponível e diferente do destino"}
+      disabled={!canSwap}
+      onClick={swapLanguages}
+    >
+      <span aria-hidden="true">⇄</span>
+    </button>
+  );
+  const sourcePronunciation = (
+    <WrittenPronunciation
+      target={getPronunciationTarget(text, sourceTextLanguage)}
+      readingLanguage={readingLanguage}
+      voiceRevision={pronunciationRevision}
+      delay={350}
+      emptyHint={pendingDetection && isShortPronunciationText(text, "en")
+        ? "Selecione o idioma de entrada ou traduza para detectar o idioma e mostrar a pronúncia."
+        : undefined}
+    />
+  );
+  const resultPronunciation = (
+    <WrittenPronunciation
+      target={getPronunciationTarget(translation, translationLanguage)}
+      readingLanguage={readingLanguage}
+      voiceRevision={pronunciationRevision}
+    />
   );
 
   return (
@@ -633,7 +627,7 @@ export default function App() {
               <option value="auto">Detectar idioma</option>
               {languageOptions.map((language) => <option key={language.value} value={language.value}>{language.label}</option>)}
             </select>
-            <span>→</span>
+            {swapButton}
             <select aria-label="Idioma de saída" value={settings.targetLanguage} onChange={(event) => updateTargetLanguage(event.target.value)}>
               {languageOptions.map((language) => <option key={language.value} value={language.value}>{language.label}</option>)}
             </select>
@@ -655,7 +649,7 @@ export default function App() {
                 {isTranslating ? <BusyLabel>Traduzindo...</BusyLabel> : "Traduzir"}
               </button>
             </div>
-            {pronunciationLine}
+            {sourcePronunciation}
           </form>
           <div className="compact-result">
             {isTranslating ? <TranslationLoading compact /> : (
@@ -663,6 +657,7 @@ export default function App() {
                 <output lang={error ? undefined : translationLanguage} dir={error ? undefined : translationDirection}>
                   {error || translation || "A tradução aparecerá aqui."}
                 </output>
+                {!error && resultPronunciation}
                 {alternativeTranslations.length > 0 && (
                   <p className="compact-alternatives">
                     Também: <bdi lang={translationLanguage} dir={translationDirection}>{alternativeTranslations.join(" · ")}</bdi>
@@ -712,7 +707,7 @@ export default function App() {
                 placeholder="Digite ou cole algo para traduzir..."
                 spellCheck
               />
-              {pronunciationLine}
+              {sourcePronunciation}
               <div className="panel-footer">
                 <span>{text.length} caracteres</span>
                 <button className="text-button" type="button" disabled={!text.trim() || !!voiceBusy} onClick={() => void speakText(text, sourceTextLanguage)}>{playingVoice ? "Parar" : "🔊 Ouvir"}</button>
@@ -725,20 +720,26 @@ export default function App() {
             <section className="panel result-panel">
               <div className="panel-heading">
                 <span>Tradução</span>
-                <select
-                  aria-label="Idioma de destino"
-                  value={settings.targetLanguage}
-                  onChange={(event) => updateTargetLanguage(event.target.value)}
-                >
-                  {languageOptions.map((language) => <option key={language.value} value={language.value}>{language.label}</option>)}
-                </select>
+                <div className="result-language-controls">
+                  {swapButton}
+                  <select
+                    aria-label="Idioma de destino"
+                    value={settings.targetLanguage}
+                    onChange={(event) => updateTargetLanguage(event.target.value)}
+                  >
+                    {languageOptions.map((language) => <option key={language.value} value={language.value}>{language.label}</option>)}
+                  </select>
+                </div>
               </div>
               {isTranslating ? <TranslationLoading /> : (
                 <div key={translationRevision} className={`translation-details result-enter ${moreTranslations.length > 0 ? "has-more" : ""}`}>
                   <div className="translation-main">
-                    <output className="translation-output" lang={translationLanguage} dir={translationDirection}>
-                      {translation || "A tradução aparecerá aqui."}
-                    </output>
+                    <div className="translation-reading">
+                      <output className="translation-output" lang={translationLanguage} dir={translationDirection}>
+                        {translation || "A tradução aparecerá aqui."}
+                      </output>
+                      {resultPronunciation}
+                    </div>
                     {alternativeTranslations.length > 0 && (
                       <section className="alternative-translations" aria-label="Outras traduções e expressões">
                         <p>Outras traduções e expressões</p>
@@ -804,7 +805,7 @@ export default function App() {
                   <option value="system">Usar Windows ({systemLocale} → {pronunciationLanguages.find((language) => language.value === resolvePronunciationLanguage("system", systemLocale))!.label})</option>
                   {pronunciationLanguages.map((language) => <option key={language.value} value={language.value}>{language.label}</option>)}
                 </select>
-                <small className="field-hint">Leitura aproximada do texto original, até 3 palavras. Padrão: idioma/região do Windows; inglês se não houver perfil. Sons sem equivalente são aproximados; confira pelo áudio. Não altera o idioma da tradução.</small>
+                <small className="field-hint">Leitura aproximada do texto original e da tradução, até 3 palavras cada. Padrão: idioma/região do Windows; inglês se não houver perfil. Sons sem equivalente são aproximados; confira pelo áudio. Não altera o idioma da tradução.</small>
               </label>
               <label className="field">
                 <span>Tema da aplicação</span>

@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { baseLanguageCode, languageOptions, normalizeLanguagePair, selectTranslationLanguage } from "./languages";
+import {
+  baseLanguageCode, getDetectedLanguage, languageOptions, normalizeLanguagePair,
+  prepareTranslationSwap, selectTranslationLanguage,
+} from "./languages";
 
 describe("seleção dos idiomas de tradução", () => {
   it("avança a saída quando a entrada escolhida é igual à saída", () => {
@@ -71,5 +74,38 @@ describe("código do idioma detectado", () => {
     }
     expect(baseLanguageCode("pt-BR")).toBe("pt");
     expect(baseLanguageCode(undefined)).toBeUndefined();
+  });
+
+  it("só usa a detecção do texto atual", () => {
+    const detection = { text: "hello", language: "en-US" };
+    expect(getDetectedLanguage(" hello ", detection)).toBe("en-US");
+    expect(getDetectedLanguage("goodbye", detection)).toBeUndefined();
+  });
+});
+
+describe("inversão dos idiomas", () => {
+  const pair = { sourceLanguage: "pt", targetLanguage: "en" };
+  const translated = { text: "Hello", language: "en", sourceText: "Olá", sourceLanguage: "pt" };
+
+  it("troca o par e leva a tradução atual para a entrada", () => {
+    expect(prepareTranslationSwap(pair, " Olá ", undefined, translated))
+      .toEqual({ pair: { sourceLanguage: "en", targetLanguage: "pt" }, text: "Hello" });
+    expect(prepareTranslationSwap(pair, ""))
+      .toEqual({ pair: { sourceLanguage: "en", targetLanguage: "pt" }, text: "" });
+  });
+
+  it("preserva a entrada se o resultado não for do texto e do par atuais", () => {
+    expect(prepareTranslationSwap(pair, "Até logo", undefined, translated)?.text).toBe("Até logo");
+    expect(prepareTranslationSwap({ ...pair, targetLanguage: "fr" }, "Olá", undefined, translated)?.text).toBe("Olá");
+    expect(prepareTranslationSwap({ ...pair, sourceLanguage: "es" }, "Olá", undefined, translated)?.text).toBe("Olá");
+  });
+
+  it("aceita detecção automática apenas para um idioma disponível e diferente do destino", () => {
+    const automatic = { ...pair, sourceLanguage: "auto" };
+    expect(prepareTranslationSwap(automatic, "שלום", "iw-IL")?.pair)
+      .toEqual({ sourceLanguage: "en", targetLanguage: "he" });
+    for (const detection of [undefined, "ar", "en-US"]) {
+      expect(prepareTranslationSwap(automatic, "hello", detection)).toBeNull();
+    }
   });
 });
