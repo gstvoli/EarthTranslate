@@ -366,6 +366,18 @@ struct TranslationResponse {
     more_translations: Vec<String>,
 }
 
+impl TranslationResponse {
+    fn require_primary_translation(self) -> Result<Self, String> {
+        if self.translated_text.trim().is_empty() {
+            return Err(
+                "O provedor não retornou uma tradução completa. Tente novamente ou escolha outro provedor nas configurações."
+                    .into(),
+            );
+        }
+        Ok(self)
+    }
+}
+
 fn toggle_main_window(app: &AppHandle, layout: WindowLayout) {
     let Some(window) = app.get_webview_window("main") else {
         return;
@@ -695,14 +707,15 @@ async fn translate(
         return Err("Digite algum texto antes de traduzir.".into());
     }
 
-    match request.provider.as_str() {
+    let response = match request.provider.as_str() {
         "mymemory" => translate_with_mymemory(&state.translation_client, &request).await,
         "libretranslate" => {
             translate_with_libretranslate(&state, &request).await
         }
         "googlecloud" => translate_with_google_cloud(&state, &request).await,
         _ => Err("O provedor de tradução selecionado não é suportado.".into()),
-    }
+    }?;
+    response.require_primary_translation()
 }
 
 fn translation_http_error(error: reqwest::Error, context: &str) -> String {
@@ -722,6 +735,16 @@ fn translation_endpoint(provider: &str) -> Result<&'static str, String> {
     }
 }
 
+fn mymemory_language_pair(source: &str, target: &str) -> String {
+    let source = match (source, target) {
+        ("auto", _) => "autodetect",
+        // O MyMemory pode deixar a tradução principal vazia para pt|he.
+        ("pt", "he") => "pt-BR",
+        _ => source,
+    };
+    format!("{source}|{target}")
+}
+
 async fn translate_with_mymemory(
     client: &Client,
     request: &TranslationRequest,
@@ -734,12 +757,7 @@ async fn translate_with_mymemory(
     }
 
     let endpoint = translation_endpoint("mymemory")?;
-    let source = if request.source == "auto" {
-        "autodetect"
-    } else {
-        request.source.as_str()
-    };
-    let langpair = format!("{source}|{}", request.target);
+    let langpair = mymemory_language_pair(&request.source, &request.target);
 
     let response = client
         .get(endpoint)
@@ -1170,6 +1188,37 @@ mod tests {
         assert_eq!(translation_endpoint("libretranslate").unwrap(), "https://libretranslate.com/translate");
         assert_eq!(translation_endpoint("googlecloud").unwrap(), "https://translation.googleapis.com/language/translate/v2");
         assert!(translation_endpoint("unknown").is_err());
+    }
+
+    #[test]
+    fn mymemory_uses_brazilian_portuguese_for_portuguese_to_hebrew() {
+        assert_eq!(mymemory_language_pair("pt", "he"), "pt-BR|he");
+        assert_eq!(mymemory_language_pair("he", "pt"), "he|pt");
+        assert_eq!(mymemory_language_pair("auto", "he"), "autodetect|he");
+        assert_eq!(mymemory_language_pair("pt", "en"), "pt|en");
+    }
+
+    #[test]
+    fn partial_matches_do_not_replace_a_missing_primary_translation() {
+        for text in ["", " \n\t"] {
+            let response = TranslationResponse {
+                translated_text: text.into(),
+                detected_language: None,
+                alternative_translations: vec!["יום".into()],
+                more_translations: Vec::new(),
+            };
+            assert!(response.require_primary_translation().is_err());
+        }
+
+        let response = TranslationResponse {
+            translated_text: "בוקר טוב".into(),
+            detected_language: None,
+            alternative_translations: vec!["יום טוב".into()],
+            more_translations: Vec::new(),
+        };
+        let response = response.require_primary_translation().unwrap();
+        assert_eq!(response.translated_text, "בוקר טוב");
+        assert_eq!(response.alternative_translations, ["יום טוב"]);
     }
 
     #[test]

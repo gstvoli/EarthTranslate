@@ -118,7 +118,9 @@ export default function App() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [text, setText] = useState("");
   const [translated, setTranslated] = useState<DisplayedTranslation>();
+  const [translationError, setTranslationError] = useState("");
   const translation = translated?.text ?? "";
+  const resultText = translationError || translation || "A tradução aparecerá aqui.";
   const translationLanguage = translated?.language;
   const translationDirection = translationLanguage === "he" ? "rtl" : undefined;
   const alternativeTranslations = translated?.alternativeTranslations ?? [];
@@ -376,6 +378,7 @@ export default function App() {
         setIsTranslating(false);
         setText("");
         setTranslated(undefined);
+        setTranslationError("");
         setDetectedSource(undefined);
         setError("");
         setCopyFeedback("");
@@ -410,6 +413,7 @@ export default function App() {
     pendingTranslation.current = requestId;
     setIsTranslating(true);
     setError("");
+    setTranslationError("");
     setCopyFeedback("");
     try {
       const result = await invoke<TranslationResponse>("translate", {
@@ -430,7 +434,8 @@ export default function App() {
       setDetectedSource(result.detectedLanguage ? { text: content, language: result.detectedLanguage } : undefined);
     } catch (reason) {
       if (pendingTranslation.current === requestId) {
-        setError(`Não foi possível traduzir o texto. ${String(reason)}`);
+        setTranslated(undefined);
+        setTranslationError(`Não foi possível traduzir o texto. ${String(reason)}`);
       }
     } finally {
       if (pendingTranslation.current === requestId) {
@@ -502,14 +507,22 @@ export default function App() {
     }
   }
 
+  function updateSourceText(value: string) {
+    setText(value);
+    setDetectedSource(undefined);
+    setTranslationError("");
+  }
+
   function updateTargetLanguage(value: string) {
     const nextLanguages = selectTranslationLanguage(translationLanguages, "target", value);
     if (nextLanguages.sourceLanguage !== sourceLanguage) setDetectedSource(undefined);
+    setTranslationError("");
     setTranslationLanguages(nextLanguages);
   }
 
   function updateSourceLanguage(value: string) {
     setDetectedSource(undefined);
+    setTranslationError("");
     setTranslationLanguages((current) => selectTranslationLanguage(current, "source", value));
   }
 
@@ -529,6 +542,7 @@ export default function App() {
     });
     setCopyFeedback("");
     setError("");
+    setTranslationError("");
     setTranslationLanguages(swap.pair);
   }
 
@@ -691,7 +705,7 @@ export default function App() {
                 value={text}
                 lang={sourceTextLanguage}
                 dir={sourceTextDirection}
-                onChange={(event) => { setText(event.target.value); setDetectedSource(undefined); }}
+                onChange={(event) => updateSourceText(event.target.value)}
                 onKeyDown={handleEditorKeyDown}
                 placeholder="Palavra ou frase..."
                 aria-label="Texto para traduzir"
@@ -706,7 +720,7 @@ export default function App() {
             {isTranslating ? <TranslationLoading compact /> : (
               <div className="compact-result-content result-enter" key={translationRevision}>
                 <output lang={error ? undefined : translationLanguage} dir={error ? undefined : translationDirection}>
-                  {error || translation || "A tradução aparecerá aqui."}
+                  {error || resultText}
                 </output>
                 {!error && resultPronunciation}
                 {alternativeTranslations.length > 0 && (
@@ -750,7 +764,7 @@ export default function App() {
                 value={text}
                 lang={sourceTextLanguage}
                 dir={sourceTextDirection}
-                onChange={(event) => { setText(event.target.value); setDetectedSource(undefined); }}
+                onChange={(event) => updateSourceText(event.target.value)}
                 onKeyDown={handleEditorKeyDown}
                 placeholder="Digite ou cole algo para traduzir..."
                 spellCheck
@@ -777,7 +791,7 @@ export default function App() {
                   <div className="translation-main">
                     <div className="translation-reading">
                       <output className="translation-output" lang={translationLanguage} dir={translationDirection}>
-                        {translation || "A tradução aparecerá aqui."}
+                        {resultText}
                       </output>
                       {resultPronunciation}
                     </div>

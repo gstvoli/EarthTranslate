@@ -7,6 +7,8 @@ salvos nas preferências são ignorados. O campo de chave de API aparece apenas
 para LibreTranslate e Google Cloud Translation, não para MyMemory.
 O aplicativo reutiliza conexões HTTP entre traduções. Cada chamada tem um
 limite de 5 segundos para estabelecer a conexão e de 15 segundos no total.
+Se o provedor não devolver uma tradução principal, o painel de resultado
+mostra uma mensagem de erro.
 
 ## Armazenamento das chaves
 
@@ -35,6 +37,9 @@ O MyMemory é o provedor padrão. Ele não exige chave de API:
 GET https://api.mymemory.translated.net/get?q=Hello%2C%20world!&langpair=autodetect%7Cpt
 ```
 
+Para traduzir do português selecionado manualmente para o hebraico, o app usa
+`pt-BR|he` ao consultar o MyMemory.
+
 Uma resposta bem-sucedida segue o formato:
 
 ```json
@@ -57,7 +62,10 @@ Limites gratuitos atuais:
 - 500 bytes por chamada;
 - 50.000 caracteres por dia quando o usuário fornece um email válido ao MyMemory.
 
-O EarthTranslate exibe até três itens distintos de `matches` como **Outras traduções e expressões** e até cinco resultados adicionais no bloco lateral **Mais**. Essas opções são correspondências retornadas pelo MyMemory, não definições de dicionário.
+Quando há tradução principal, o EarthTranslate exibe até três itens distintos
+de `matches` como **Outras traduções e expressões** e até cinco resultados
+adicionais no bloco lateral **Mais**. Essas opções são correspondências
+retornadas pelo MyMemory, não definições de dicionário.
 
 ## LibreTranslate — alternativa com chave
 
