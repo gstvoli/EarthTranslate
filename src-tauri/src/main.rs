@@ -1,5 +1,6 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+#[cfg_attr(not(windows), path = "system_credentials.rs")]
 mod credentials;
 
 use std::{fs, io::{BufRead, BufReader, Read, Write}, path::PathBuf, process::{Child, ChildStdin, ChildStdout, Command, Stdio}, sync::{Arc, Mutex}, time::Duration};
@@ -8,8 +9,11 @@ use credentials::CredentialStore;
 use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use tauri::menu::{Menu, MenuItem};
-use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+#[cfg(windows)]
+use tauri::{
+    menu::{Menu, MenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+};
 use tauri::{AppHandle, Emitter, LogicalSize, LogicalUnit, Manager, State, WindowSizeConstraints};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
@@ -20,6 +24,7 @@ const TRANSLATION_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 
 struct AppState {
     shortcuts: Mutex<NativeSettings>,
+    global_shortcuts_available: bool,
     window_presentation: Mutex<WindowPresentation>,
     credentials: Result<CredentialStore, String>,
     translation_client: Client,
@@ -27,7 +32,7 @@ struct AppState {
     voice_worker: Arc<Mutex<Option<PiperWorker>>>,
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 enum WindowLayout {
     #[default]
@@ -165,6 +170,10 @@ async fn manage_piper(
     language: Option<String>,
     text: Option<String>,
 ) -> Result<String, String> {
+    if !cfg!(windows) {
+        return Err("Vozes offline ainda não estão disponíveis nesta plataforma.".into());
+    }
+
     let lock = state.voice_operation.clone();
     let worker = state.voice_worker.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -282,6 +291,8 @@ struct AppMetadata {
     commit: String,
     commit_date: String,
     installed_on_windows: bool,
+    platform: &'static str,
+    global_shortcuts_available: bool,
 }
 
 #[derive(Deserialize)]
@@ -382,12 +393,17 @@ fn open_window(app: &AppHandle, layout: WindowLayout) {
     let opening = presentation.begin(layout);
     drop(presentation);
 
+    #[cfg(windows)]
     let _ = window.hide();
     let _ = window.unminimize();
+    if layout == WindowLayout::Compact && window.is_maximized().unwrap_or(false) {
+        let _ = window.unmaximize();
+    }
     let (width, height, min_width, min_height, resizable) = match layout {
         WindowLayout::Standard => (990.0, 640.0, 700.0, 540.0, true),
         WindowLayout::Compact => (620.0, 360.0, 620.0, 360.0, false),
     };
+    let _ = window.set_resizable(resizable);
     let _ = window.set_size_constraints(WindowSizeConstraints {
         min_width: Some(LogicalUnit(min_width).into()),
         min_height: Some(LogicalUnit(min_height).into()),
@@ -395,10 +411,14 @@ fn open_window(app: &AppHandle, layout: WindowLayout) {
         max_height: (!resizable).then_some(LogicalUnit(height).into()),
     });
     let _ = window.set_size(LogicalSize::new(width, height));
-    let _ = window.set_resizable(resizable);
 
     // O WebView confirma que já montou o layout antes de a janela voltar a aparecer.
     let _ = window.emit("earthtranslate:prepare-window", opening);
+}
+
+#[tauri::command]
+fn show_window_layout(app: AppHandle, layout: WindowLayout) {
+    open_window(&app, layout);
 }
 
 #[tauri::command]
@@ -543,6 +563,30 @@ async fn save_translation_api_key(
         .map_err(|_| "Não foi possível salvar a chave de API.".to_string())?
 }
 
+#[cfg(any(test, target_os = "linux"))]
+fn supports_linux_global_shortcuts(
+    session_type: Option<&str>, wayland_display: Option<&str>, x11_display: Option<&str>,
+) -> bool {
+    !session_type.is_some_and(|session| session.eq_ignore_ascii_case("wayland"))
+        && !wayland_display.is_some_and(|display| !display.is_empty())
+        && x11_display.is_some_and(|display| !display.is_empty())
+}
+
+fn supports_global_shortcuts() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        supports_linux_global_shortcuts(
+            std::env::var("XDG_SESSION_TYPE").ok().as_deref(),
+            std::env::var("WAYLAND_DISPLAY").ok().as_deref(),
+            std::env::var("DISPLAY").ok().as_deref(),
+        )
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        true
+    }
+}
+
 #[tauri::command]
 async fn has_translation_api_key(state: State<'_, AppState>, provider: String) -> Result<bool, String> {
     Ok(translation_api_key(&state, provider).await?.is_some())
@@ -558,7 +602,7 @@ fn get_shortcut_settings(state: State<AppState>) -> Result<NativeSettings, Strin
 }
 
 #[tauri::command]
-fn get_app_metadata() -> AppMetadata {
+fn get_app_metadata(state: State<AppState>) -> AppMetadata {
     // O instalador NSIS grava o desinstalador ao lado do executável; o ZIP portátil não.
     let installed_on_windows = cfg!(windows)
         && std::env::current_exe()
@@ -568,6 +612,8 @@ fn get_app_metadata() -> AppMetadata {
         commit: env!("EARTHTRANSLATE_COMMIT").into(),
         commit_date: env!("EARTHTRANSLATE_COMMIT_DATE").into(),
         installed_on_windows,
+        platform: std::env::consts::OS,
+        global_shortcuts_available: state.global_shortcuts_available,
     }
 }
 
@@ -601,8 +647,9 @@ fn set_global_shortcuts(
         return Ok(());
     }
 
-    let manager = app.global_shortcut();
-    if !shortcuts_unchanged {
+    let update_registration = state.global_shortcuts_available && !shortcuts_unchanged;
+    if update_registration {
+        let manager = app.global_shortcut();
         manager
             .unregister_all()
             .map_err(|error| format!("Não foi possível atualizar os atalhos: {error}"))?;
@@ -615,8 +662,8 @@ fn set_global_shortcuts(
     }
 
     if let Err(error) = save_shortcut_settings(&app, &requested_shortcuts) {
-        if !shortcuts_unchanged {
-            let _ = manager.unregister_all();
+        if update_registration {
+            let _ = app.global_shortcut().unregister_all();
             let _ = register_shortcuts(&app, &active_shortcuts);
         }
         return Err(error);
@@ -632,7 +679,10 @@ fn hide_main_window(app: AppHandle) {
         presentation.pending = None;
     }
     if let Some(window) = app.get_webview_window("main") {
+        #[cfg(windows)]
         let _ = window.hide();
+        #[cfg(not(windows))]
+        let _ = window.minimize();
     }
 }
 
@@ -822,7 +872,7 @@ fn google_translation_error(status: StatusCode, payload: &serde_json::Value) -> 
             }
             "API_KEY_HTTP_REFERRER_BLOCKED" | "API_KEY_IP_ADDRESS_BLOCKED"
             | "API_KEY_ANDROID_APP_BLOCKED" | "API_KEY_IOS_APP_BLOCKED" => {
-                Some("As restrições de aplicativo da chave bloquearam a chamada. Use uma chave compatível com o EarthTranslate no Windows.")
+                Some("As restrições de aplicativo da chave bloquearam a chamada. Use uma chave compatível com chamadas do EarthTranslate.")
             }
             "API_KEY_INVALID" | "API_KEY_EXPIRED" => {
                 Some("Cadastre uma chave de API válida nas configurações do EarthTranslate.")
@@ -902,9 +952,10 @@ async fn translate_with_google_cloud(
 }
 
 fn main() {
-    tauri::Builder::default()
-        .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(
+    let global_shortcuts_available = supports_global_shortcuts();
+    let mut builder = tauri::Builder::default().plugin(tauri_plugin_updater::Builder::new().build());
+    if global_shortcuts_available {
+        builder = builder.plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, shortcut, event| {
                     if event.state == ShortcutState::Pressed {
@@ -927,8 +978,10 @@ fn main() {
                     }
                 })
                 .build(),
-        )
-        .setup(|app| {
+        );
+    }
+    builder
+        .setup(move |app| {
             let translation_client = Client::builder()
                 .connect_timeout(TRANSLATION_CONNECT_TIMEOUT)
                 .timeout(TRANSLATION_REQUEST_TIMEOUT)
@@ -943,41 +996,31 @@ fn main() {
                     ..default_shortcut_settings()
                 }
             };
-            register_shortcuts(app.handle(), &shortcuts).map_err(std::io::Error::other)?;
+            if global_shortcuts_available {
+                if let Err(error) = register_shortcuts(app.handle(), &shortcuts) {
+                    let _ = app.global_shortcut().unregister_all();
+                    #[cfg(windows)]
+                    return Err(std::io::Error::other(error).into());
+                    #[cfg(not(windows))]
+                    eprintln!("{error}");
+                }
+            }
+            #[cfg(windows)]
+            let credentials = app.path().app_local_data_dir().map(CredentialStore::new)
+                .map_err(|_| "Não foi possível localizar a pasta do banco de chaves de API.".into());
+            #[cfg(not(windows))]
+            let credentials = Ok(CredentialStore);
             app.manage(AppState {
                 shortcuts: Mutex::new(shortcuts),
+                global_shortcuts_available,
                 window_presentation: Mutex::default(),
-                credentials: app.path().app_local_data_dir().map(CredentialStore::new)
-                    .map_err(|_| "Não foi possível localizar a pasta do banco de chaves de API.".into()),
+                credentials,
                 translation_client,
                 voice_operation: Arc::new(Mutex::new(())),
                 voice_worker: Arc::new(Mutex::new(None)),
             });
-            let open = MenuItem::with_id(app, "open", "Abrir", true, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open, &quit])?;
-            let icon = app.default_window_icon().cloned()
-                .ok_or_else(|| std::io::Error::other("Ícone do aplicativo não encontrado."))?;
-            TrayIconBuilder::new()
-                .icon(icon)
-                .tooltip("EarthTranslate")
-                .menu(&menu)
-                .show_menu_on_left_click(false)
-                .on_menu_event(|app, event| match event.id().as_ref() {
-                    "open" => open_window(app, WindowLayout::Standard),
-                    "quit" => app.exit(0),
-                    _ => {}
-                })
-                .on_tray_icon_event(|tray, event| {
-                    if let TrayIconEvent::Click {
-                        button: MouseButton::Left,
-                        button_state: MouseButtonState::Up,
-                        ..
-                    } = event {
-                        open_window(tray.app_handle(), WindowLayout::Standard);
-                    }
-                })
-                .build(app)?;
+            #[cfg(windows)]
+            configure_tray(app)?;
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -986,7 +1029,7 @@ fn main() {
             }
             match event {
                 tauri::WindowEvent::CloseRequested { api, .. } => {
-                    let close_to_tray = window.state::<AppState>().shortcuts.lock()
+                    let close_to_tray = cfg!(windows) && window.state::<AppState>().shortcuts.lock()
                         .map(|settings| settings.close_to_tray)
                         .unwrap_or(true);
                     api.prevent_close();
@@ -996,6 +1039,7 @@ fn main() {
                         window.app_handle().exit(0);
                     }
                 }
+                #[cfg(windows)]
                 tauri::WindowEvent::Resized(_) => {
                     if window.is_minimized().unwrap_or(false) {
                         let _ = window.hide();
@@ -1010,6 +1054,7 @@ fn main() {
             get_shortcut_settings,
             pending_window_open,
             complete_window_open,
+            show_window_layout,
             set_global_shortcuts,
             save_translation_api_key,
             has_translation_api_key,
@@ -1021,9 +1066,48 @@ fn main() {
         .expect("erro ao executar EarthTranslate");
 }
 
+#[cfg(windows)]
+fn configure_tray(app: &tauri::App) -> tauri::Result<()> {
+    let open = MenuItem::with_id(app, "open", "Abrir", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&open, &quit])?;
+    let icon = app.default_window_icon().cloned()
+        .ok_or_else(|| std::io::Error::other("Ícone do aplicativo não encontrado."))?;
+    TrayIconBuilder::new()
+        .icon(icon)
+        .tooltip("EarthTranslate")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "open" => open_window(app, WindowLayout::Standard),
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event {
+                open_window(tray.app_handle(), WindowLayout::Standard);
+            }
+        })
+        .build(app)?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn linux_requires_x11_without_a_wayland_session_for_global_shortcuts() {
+        assert!(supports_linux_global_shortcuts(Some("x11"), None, Some(":0")));
+        assert!(supports_linux_global_shortcuts(None, Some(""), Some(":1")));
+        assert!(!supports_linux_global_shortcuts(Some("wayland"), None, Some(":0")));
+        assert!(!supports_linux_global_shortcuts(None, Some("wayland-0"), Some(":0")));
+        assert!(!supports_linux_global_shortcuts(None, None, None));
+    }
 
     #[test]
     fn piper_reports_missing_voice_without_losing_the_response_stream() {

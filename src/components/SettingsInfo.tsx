@@ -1,6 +1,6 @@
 import { useRef } from "react";
 
-export function SettingsInfo() {
+export function SettingsInfo({ windows = true }: { windows?: boolean }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
 
   return (
@@ -31,15 +31,19 @@ export function SettingsInfo() {
           <h2 id="settings-info-title">Informações</h2>
           <button className="icon-button" type="button" aria-label="Fechar informações" onClick={() => dialogRef.current?.close()}>×</button>
         </div>
-        <section>
-          <h3>Vozes e licenças</h3>
-          <p>O Piper é GPL-3.0+. A voz japonesa é CC BY-NC-SA 4.0. A voz hebraica SASpeech usa uma base de dados com licença não comercial; consulte os termos antes de usar.</p>
-        </section>
-        <section>
-          <h3>Bandeja do Windows</h3>
-          <p>Ao minimizar, o app permanece na bandeja do Windows. Clique com o botão direito no ícone e escolha Sair para encerrá-lo.</p>
-          <p>Em “Ao fechar a janela”, escolha entre manter o aplicativo na bandeja ou encerrá-lo.</p>
-        </section>
+        {windows && (
+          <>
+            <section>
+              <h3>Vozes e licenças</h3>
+              <p>O Piper é GPL-3.0+. A voz japonesa é CC BY-NC-SA 4.0. A voz hebraica SASpeech usa uma base de dados com licença não comercial; consulte os termos antes de usar.</p>
+            </section>
+            <section>
+              <h3>Bandeja do Windows</h3>
+              <p>Ao minimizar, o app permanece na bandeja do Windows. Clique com o botão direito no ícone e escolha Sair para encerrá-lo.</p>
+              <p>Em “Ao fechar a janela”, escolha entre manter o aplicativo na bandeja ou encerrá-lo.</p>
+            </section>
+          </>
+        )}
         <section>
           <h3>Atalhos</h3>
           <p>Para alterar um atalho, clique no campo e pressione a nova combinação. Atalhos globais precisam de pelo menos uma tecla modificadora.</p>

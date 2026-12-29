@@ -10,6 +10,11 @@ limite de 5 segundos para estabelecer a conexão e de 15 segundos no total.
 
 ## Armazenamento das chaves
 
+No macOS, as chaves ficam no app Chaves (Keychain). No Linux, ficam no cofre
+compatível com Secret Service, como o GNOME Keyring. O cofre precisa estar
+disponível e desbloqueado para provedores com chave; o MyMemory funciona sem
+cofre.
+
 No Windows, as chaves ficam em
 `%LOCALAPPDATA%\com.earthtranslate.desktop\credentials.sqlite3`. A tabela
 `translation_api_keys` guarda um valor criptografado por provedor. A DPAPI
@@ -107,7 +112,7 @@ No Google Cloud Console, selecione o **projeto que criou a chave** e confira:
 2. O [faturamento](https://console.cloud.google.com/billing) está ativo e vinculado ao mesmo projeto.
 3. Em [APIs e serviços → Credenciais](https://console.cloud.google.com/apis/credentials),
    as **Restrições de API** da chave permitem a Cloud Translation API. O
-   EarthTranslate faz chamadas diretas do Windows; uma chave restrita a sites
+   EarthTranslate faz chamadas diretas do aplicativo desktop; uma chave restrita a sites
    (referenciadores HTTP), Android ou iOS não serve. Se usar restrição por IP,
    autorize o IP público de saída da rede.
 

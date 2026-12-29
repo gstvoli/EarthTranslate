@@ -1,0 +1,59 @@
+name: Builds de teste Linux e macOS
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            name: Linux x64
+            args: --bundles deb
+            artifact: earthtranslate-linux-x64
+            path: src-tauri/target/release/bundle/deb/*.deb
+          - os: macos-15
+            name: macOS universal
+            args: --target universal-apple-darwin --bundles app
+            artifact: earthtranslate-macos-universal
+            path: EarthTranslate-macos-universal.zip
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Instalar dependências nativas do Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libdbus-1-dev librsvg2-dev libxdo-dev
+      - name: Preparar arquiteturas do macOS
+        if: runner.os == 'macOS'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - run: npm ci
+      - run: npm test
+      - run: npm run tauri:build -- ${{ matrix.args }}
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - name: Compactar o aplicativo macOS
+        if: runner.os == 'macOS'
+        run: |
+          ditto -c -k --sequesterRsrc --keepParent \
+            src-tauri/target/universal-apple-darwin/release/bundle/macos/EarthTranslate.app \
+            EarthTranslate-macos-universal.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.path }}
+          if-no-files-found: error

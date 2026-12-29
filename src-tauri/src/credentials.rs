@@ -102,11 +102,6 @@ fn read_legacy_key(user: &str) -> Result<Option<String>, String> {
     }
 }
 
-#[cfg(not(windows))]
-fn read_legacy_key(_: &str) -> Result<Option<String>, String> {
-    Ok(None)
-}
-
 fn load_key(database: &Connection, provider: &str) -> Result<Option<String>, String> {
     let encrypted: Option<Vec<u8>> = database
         .query_row(
@@ -188,11 +183,6 @@ fn dpapi(provider: &str, bytes: &[u8], encrypt: bool) -> Result<Vec<u8>, String>
         data
     };
     Ok(result)
-}
-
-#[cfg(not(windows))]
-fn dpapi(_: &str, _: &[u8], _: bool) -> Result<Vec<u8>, String> {
-    Err("O armazenamento seguro de chaves de API requer Windows.".into())
 }
 
 #[cfg(all(test, windows))]

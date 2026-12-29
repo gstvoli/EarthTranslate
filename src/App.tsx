@@ -145,6 +145,9 @@ export default function App() {
   const [{ id: openingId, layout }, setWindowOpening] = useState<WindowOpening>({ id: 0, layout: "standard" });
   const latestOpeningId = useRef(0);
   const [appMetadata, setAppMetadata] = useState<AppMetadata>();
+  const windows = (appMetadata?.platform ?? "windows") === "windows";
+  const globalShortcutsAvailable = appMetadata?.globalShortcutsAvailable !== false;
+  const piperAvailable = appMetadata !== undefined && windows;
   const [startupUpdate, setStartupUpdate] = useState<{
     message: string;
     installing?: boolean;
@@ -230,8 +233,8 @@ export default function App() {
   }
 
   useEffect(() => {
-    if (showSettings) void refreshVoices();
-  }, [showSettings]);
+    if (showSettings && piperAvailable) void refreshVoices();
+  }, [showSettings, piperAvailable]);
 
   useEffect(() => {
     const unregister = listen<VoiceProgress>("piper:progress", (event) => {
@@ -435,8 +438,12 @@ export default function App() {
 
   async function copyTranslation() {
     if (!translation || isTranslating) return;
-    await navigator.clipboard.writeText(translation);
-    setCopyFeedback("Tradução copiada.");
+    try {
+      await navigator.clipboard.writeText(translation);
+      setCopyFeedback("Tradução copiada.");
+    } catch {
+      setCopyFeedback("Não foi possível copiar. Selecione o texto da tradução para copiá-lo.");
+    }
   }
 
   async function hideApplication() {
@@ -596,7 +603,7 @@ export default function App() {
       onClick={swapLanguages}
     />
   );
-  const sourcePronunciation = (
+  const sourcePronunciation = piperAvailable && (
     <WrittenPronunciation
       target={getPronunciationTarget(text, sourceTextLanguage)}
       readingLanguage={readingLanguage}
@@ -607,7 +614,7 @@ export default function App() {
         : undefined}
     />
   );
-  const resultPronunciation = (
+  const resultPronunciation = piperAvailable && (
     <WrittenPronunciation
       target={getPronunciationTarget(translation, translationLanguage)}
       readingLanguage={readingLanguage}
@@ -623,7 +630,15 @@ export default function App() {
           <span data-tauri-drag-region>EarthTranslate</span>
         </div>
         <div className="window-controls">
-          <button type="button" aria-label="Minimizar para a bandeja" onClick={() => void hideApplication()}>−</button>
+          {!windows && (
+            <button
+              type="button"
+              aria-label={layout === "compact" ? "Abrir modo padrão" : "Abrir modo compacto"}
+              title={layout === "compact" ? "Abrir modo padrão" : "Abrir modo compacto"}
+              onClick={() => void invoke("show_window_layout", { layout: layout === "compact" ? "standard" : "compact" })}
+            >{layout === "compact" ? "⇱" : "⇲"}</button>
+          )}
+          <button type="button" aria-label={windows ? "Minimizar para a bandeja" : "Minimizar"} onClick={() => void hideApplication()}>−</button>
           {layout !== "compact" && (
             <button type="button" aria-label="Maximizar ou restaurar" onClick={() => void toggleWindowMaximize()}>□</button>
           )}
@@ -658,7 +673,7 @@ export default function App() {
           </div>
           <form onSubmit={translate}>
             <div className="compact-entry">
-              <button className="secondary-button voice-button" type="button" aria-label="Ouvir texto original" disabled={!text.trim() || !!voiceBusy} onClick={() => void speakText(text, sourceTextLanguage)}>🔊</button>
+              {piperAvailable && <button className="secondary-button voice-button" type="button" aria-label="Ouvir texto original" disabled={!text.trim() || !!voiceBusy} onClick={() => void speakText(text, sourceTextLanguage)}>🔊</button>}
               <input
                 ref={quickInputRef}
                 value={text}
@@ -689,7 +704,7 @@ export default function App() {
                 )}
                 {translation && (
                   <div className="voice-actions">
-                    <button className="text-button" type="button" disabled={!!voiceBusy} onClick={() => void speakText(translation, translationLanguage)}>{playingVoice ? "Parar" : "🔊 Ouvir"}</button>
+                    {piperAvailable && <button className="text-button" type="button" disabled={!!voiceBusy} onClick={() => void speakText(translation, translationLanguage)}>{playingVoice ? "Parar" : "🔊 Ouvir"}</button>}
                     <button className="text-button" type="button" onClick={() => void copyTranslation()}>Copiar</button>
                   </div>
                 )}
@@ -697,8 +712,8 @@ export default function App() {
             )}
           </div>
           <footer className="compact-footer">
-            <span>{voiceBusy === "speak" ? "Preparando áudio..." : settings.quickTranslateShortcut}</span>
-            <button className="link-button" type="button" onClick={() => void hideApplication()}>Ocultar</button>
+            <span role="status">{copyFeedback || (voiceBusy === "speak" ? "Preparando áudio..." : globalShortcutsAvailable ? settings.quickTranslateShortcut : "")}</span>
+            <button className="link-button" type="button" onClick={() => void hideApplication()}>{windows ? "Ocultar" : "Minimizar"}</button>
           </footer>
         </section>
       ) : (
@@ -731,7 +746,7 @@ export default function App() {
               {sourcePronunciation}
               <div className="panel-footer">
                 <span>{text.length} caracteres</span>
-                <button className="text-button" type="button" disabled={!text.trim() || !!voiceBusy} onClick={() => void speakText(text, sourceTextLanguage)}>{playingVoice ? "Parar" : "🔊 Ouvir"}</button>
+                {piperAvailable && <button className="text-button" type="button" disabled={!text.trim() || !!voiceBusy} onClick={() => void speakText(text, sourceTextLanguage)}>{playingVoice ? "Parar" : "🔊 Ouvir"}</button>}
                 <button className="primary-button" type="submit" disabled={!text.trim() || isTranslating} aria-busy={isTranslating}>
                   {isTranslating ? <BusyLabel>Traduzindo...</BusyLabel> : `Traduzir · ${settings.translateShortcut}`}
                 </button>
@@ -779,7 +794,7 @@ export default function App() {
               )}
               <div className="panel-footer">
                 <span>{detectedLanguage ? `Idioma detectado: ${detectedLanguage}` : ""}</span>
-                <button className="text-button" type="button" disabled={!translation || !!voiceBusy || isTranslating} onClick={() => void speakText(translation, translationLanguage)}>{playingVoice ? "Parar" : "🔊 Ouvir"}</button>
+                {piperAvailable && <button className="text-button" type="button" disabled={!translation || !!voiceBusy || isTranslating} onClick={() => void speakText(translation, translationLanguage)}>{playingVoice ? "Parar" : "🔊 Ouvir"}</button>}
                 <button className="secondary-button" type="button" onClick={copyTranslation} disabled={!translation || isTranslating}>
                   Copiar · {settings.copyShortcut}
                 </button>
@@ -788,9 +803,9 @@ export default function App() {
           </form>
 
           <footer className="statusbar">
-            <span>{error || (voiceBusy === "speak" ? "Preparando áudio..." : copyFeedback || `Mostrar/ocultar: ${settings.globalShortcut}`)}</span>
+            <span>{error || (voiceBusy === "speak" ? "Preparando áudio..." : copyFeedback || (globalShortcutsAvailable ? `Mostrar/ocultar: ${settings.globalShortcut}` : ""))}</span>
             <button className="link-button" type="button" onClick={() => void hideApplication()}>
-              Ocultar · {settings.hideShortcut}
+              {windows ? "Ocultar" : "Minimizar"} · {settings.hideShortcut}
             </button>
           </footer>
         </>
@@ -819,7 +834,7 @@ export default function App() {
             </div>
 
             <div className="settings-grid">
-              <label className="field">
+              {piperAvailable && <label className="field">
                 <span>Seu idioma para a pronúncia escrita</span>
                 <select
                   value={draftSettings.pronunciationLanguage}
@@ -829,25 +844,29 @@ export default function App() {
                   {pronunciationLanguages.map((language) => <option key={language.value} value={language.value}>{language.label}</option>)}
                 </select>
                 <small className="field-hint">Leitura aproximada do texto original e da tradução, até 3 palavras cada. Padrão: idioma/região do Windows; inglês se não houver perfil. Sons sem equivalente são aproximados; confira pelo áudio. Não altera o idioma da tradução.</small>
-              </label>
+              </label>}
               <label className="field">
                 <span>Tema da aplicação</span>
                 <select value={draftSettings.theme} onChange={(event) => setDraftSettings({ ...draftSettings, theme: event.target.value as Theme })}>
                   {themes.map((theme) => <option key={theme.value} value={theme.value}>{theme.label}</option>)}
                 </select>
               </label>
-              <ShortcutInput label="Mostrar ou ocultar o app (global)" value={draftSettings.globalShortcut} onChange={(globalShortcut) => setDraftSettings({ ...draftSettings, globalShortcut })} />
-              <ShortcutInput label="Abrir tradução rápida (global)" value={draftSettings.quickTranslateShortcut} onChange={(quickTranslateShortcut) => setDraftSettings({ ...draftSettings, quickTranslateShortcut })} />
+              {globalShortcutsAvailable ? (
+                <>
+                  <ShortcutInput label="Mostrar ou ocultar o app (global)" value={draftSettings.globalShortcut} onChange={(globalShortcut) => setDraftSettings({ ...draftSettings, globalShortcut })} />
+                  <ShortcutInput label="Abrir tradução rápida (global)" value={draftSettings.quickTranslateShortcut} onChange={(quickTranslateShortcut) => setDraftSettings({ ...draftSettings, quickTranslateShortcut })} />
+                </>
+              ) : <p className="field-hint field-wide">Atalhos globais não estão disponíveis nesta sessão. Use o botão na barra da janela para alternar os modos.</p>}
               <ShortcutInput label="Traduzir" value={draftSettings.translateShortcut} onChange={(translateShortcut) => setDraftSettings({ ...draftSettings, translateShortcut })} />
               <ShortcutInput label="Copiar resultado" value={draftSettings.copyShortcut} onChange={(copyShortcut) => setDraftSettings({ ...draftSettings, copyShortcut })} />
-              <ShortcutInput label="Ocultar janela" value={draftSettings.hideShortcut} onChange={(hideShortcut) => setDraftSettings({ ...draftSettings, hideShortcut })} />
-              <label className="field">
+              <ShortcutInput label={windows ? "Ocultar janela" : "Minimizar janela"} value={draftSettings.hideShortcut} onChange={(hideShortcut) => setDraftSettings({ ...draftSettings, hideShortcut })} />
+              {windows && <label className="field">
                 <span>Ao fechar a janela</span>
                 <select value={draftSettings.closeToTray ? "tray" : "exit"} onChange={(event) => setDraftSettings({ ...draftSettings, closeToTray: event.target.value === "tray" })}>
                   <option value="tray">Manter na bandeja do Windows</option>
                   <option value="exit">Encerrar o aplicativo</option>
                 </select>
-              </label>
+              </label>}
               <label className="field">
                 <span>Idioma de entrada padrão</span>
                 <LanguageSelect value={draftSettings.sourceLanguage} onChange={(value) => updateDraftLanguage("source", value)} allowDetection />
@@ -866,7 +885,7 @@ export default function App() {
                 onApiKeyChange={setApiKeyInput}
               />
             </div>
-            <section className="voice-settings" aria-label="Vozes offline">
+            {piperAvailable && <section className="voice-settings" aria-label="Vozes offline">
               <h3>Vozes offline · Piper</h3>
               <p>Instalação opcional. Requer Python 3.10+ de 64 bits com pip e internet apenas para instalar. O motor e as dependências ocupam espaço adicional.</p>
               {voices.map(({ language, label, size }) => (
@@ -892,7 +911,7 @@ export default function App() {
                   />
                 </div>
               ) : voiceMessage && <p role="status">{voiceMessage}</p>}
-            </section>
+            </section>}
             <div className="app-metadata">
               <span>Versão {appMetadata?.version ?? "…"}</span>
               <span>Atualizado em {appMetadata?.commitDate ?? "…"}</span>
@@ -904,7 +923,7 @@ export default function App() {
                 <button className="secondary-button" type="button" disabled={savingSettings} onClick={() => { setDraftSettings(defaultSettings); setApiKeyInput(""); setSettingsError(""); }}>
                   Restaurar padrões
                 </button>
-                <SettingsInfo />
+                <SettingsInfo windows={windows} />
               </div>
               <div>
                 <button className="text-button cancel-button" type="button" disabled={savingSettings} onClick={closeSettings}>Cancelar</button>
@@ -916,7 +935,7 @@ export default function App() {
           </div>
         </section>
       </dialog>
-      {!startupUpdate && showVoiceSetup && !showSettings && (
+      {!startupUpdate && piperAvailable && showVoiceSetup && !showSettings && (
         <div className="modal-backdrop" role="presentation">
           <section className="settings-modal" role="dialog" aria-modal="true" aria-labelledby="voice-setup-title">
             <div className="modal-heading">

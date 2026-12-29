@@ -29,6 +29,8 @@ export type AppMetadata = {
   commit: string;
   commitDate: string;
   installedOnWindows: boolean;
+  platform: "windows" | "linux" | "macos";
+  globalShortcutsAvailable: boolean;
 };
 
 export const defaultSettings: Settings = {

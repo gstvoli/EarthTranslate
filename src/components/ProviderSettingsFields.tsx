@@ -3,7 +3,7 @@ import { providerRequiresApiKey, translationProviders } from "../lib/providers";
 
 const apiKeyMessages = {
   checking: "Verificando se há uma chave salva…",
-  saved: "Chave salva no banco local com criptografia do Windows.",
+  saved: "Chave salva no armazenamento seguro do sistema.",
   missing: "Nenhuma chave salva para este provedor.",
   unavailable: "Não foi possível consultar a chave salva. Você pode cadastrá-la novamente.",
 };

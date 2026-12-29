@@ -38,7 +38,7 @@ describe("campos do provedor", () => {
   });
 
   it("distingue chave salva, chave ausente e falha de leitura", () => {
-    expect(providerMarkup("googlecloud", "saved")).toContain("Chave salva no banco local");
+    expect(providerMarkup("googlecloud", "saved")).toContain("Chave salva no armazenamento seguro do sistema");
     expect(providerMarkup("googlecloud", "missing")).toContain("Nenhuma chave salva");
     const unavailable = providerMarkup("googlecloud", "unavailable");
     expect(unavailable).toContain("Não foi possível consultar a chave salva");
@@ -61,5 +61,12 @@ describe("informações das configurações", () => {
     expect(dialog).toContain("licença não comercial");
     expect(dialog).toContain("Ao minimizar, o app permanece na bandeja");
     expect(dialog).toContain("Fechar informações");
+  });
+
+  it("omite os recursos exclusivos do Windows nas outras plataformas", () => {
+    const markup = renderToStaticMarkup(<SettingsInfo windows={false} />);
+    expect(markup).not.toContain("Piper");
+    expect(markup).not.toContain("Bandeja do Windows");
+    expect(markup).toContain("Atalhos");
   });
 });
