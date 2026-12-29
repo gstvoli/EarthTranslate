@@ -20,13 +20,14 @@ import { parseSettings } from "./lib/settings";
 import { smoothSettingsWheel } from "./lib/settingsScroll";
 import { providerRequiresApiKey } from "./lib/providers";
 import {
-  baseLanguageCode, getDetectedLanguage, languageOptions, prepareTranslationSwap,
+  baseLanguageCode, getDetectedLanguage, prepareTranslationSwap,
   selectTranslationLanguage, type LanguageField, type LanguagePair, type SourceDetection, type TranslatedText,
 } from "./lib/languages";
 import { signalStartupReadyAfterPaint, startupReadyEvent } from "./lib/startup";
 import { ProviderSettingsFields, type ApiKeyStatus } from "./components/ProviderSettingsFields";
 import { SettingsInfo } from "./components/SettingsInfo";
 import { BusyLabel, StatusToast, TranslationLoading } from "./components/Feedback";
+import { LanguageSelect } from "./components/LanguageSelect";
 import { SwapLanguagesButton } from "./components/SwapLanguagesButton";
 import { WrittenPronunciation } from "./components/WrittenPronunciation";
 import {
@@ -84,9 +85,10 @@ function ShortcutInput({
         readOnly
         aria-label={label}
         onKeyDown={(event) => {
-          event.preventDefault();
           const shortcut = shortcutFromEvent(event);
-          if (shortcut && shortcut !== "Escape") onChange(shortcut);
+          if (shortcut === "Escape") return;
+          event.preventDefault();
+          if (shortcut) onChange(shortcut);
         }}
       />
     </label>
@@ -134,6 +136,7 @@ export default function App() {
   const pendingDetection = sourceLanguage === "auto" && !detectedLanguage;
   const swap = prepareTranslationSwap(translationLanguages, text, detectedLanguage, translated);
   const [isTranslating, setIsTranslating] = useState(false);
+  const pendingTranslation = useRef<symbol | null>(null);
   const canSwap = !!swap && !isTranslating && voiceBusy !== "speak";
   const [error, setError] = useState("");
   const [copyFeedback, setCopyFeedback] = useState("");
@@ -148,12 +151,24 @@ export default function App() {
   const skipStartupUpdate = useRef(false);
   const textAreaRef = useRef<HTMLTextAreaElement>(null);
   const quickInputRef = useRef<HTMLInputElement>(null);
+  const settingsDialogRef = useRef<HTMLDialogElement>(null);
+  const settingsCloseRef = useRef<HTMLButtonElement>(null);
+  const settingsTriggerRef = useRef<HTMLButtonElement>(null);
   const settingsScrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(signalStartupReadyAfterPaint, []);
 
   useLayoutEffect(() => {
-    if (showSettings) settingsScrollRef.current?.scrollTo({ top: 0, behavior: "instant" });
+    const dialog = settingsDialogRef.current;
+    if (!dialog) return;
+    if (showSettings && !dialog.open) {
+      dialog.showModal();
+      settingsCloseRef.current?.focus({ preventScroll: true });
+      settingsScrollRef.current?.scrollTo({ top: 0, behavior: "instant" });
+    } else if (!showSettings && dialog.open) {
+      dialog.close();
+      settingsTriggerRef.current?.focus({ preventScroll: true });
+    }
   }, [showSettings]);
 
   useEffect(() => {
@@ -325,6 +340,7 @@ export default function App() {
 
   useEffect(() => {
     const focusInput = () => {
+      if (settingsDialogRef.current?.open) return;
       if (layout === "compact") {
         quickInputRef.current?.focus({ preventScroll: true });
       } else {
@@ -347,10 +363,13 @@ export default function App() {
       latestOpeningId.current = opening.id;
       setWindowOpening(opening);
       if (opening.layout === "compact") {
+        pendingTranslation.current = null;
+        setIsTranslating(false);
         setText("");
         setTranslated(undefined);
         setDetectedSource(undefined);
         setError("");
+        setCopyFeedback("");
       }
     };
 
@@ -372,8 +391,10 @@ export default function App() {
   async function translate(event?: FormEvent) {
     event?.preventDefault();
     const content = text.trim();
-    if (!content || isTranslating) return;
+    if (!content || pendingTranslation.current !== null) return;
 
+    const requestId = Symbol();
+    pendingTranslation.current = requestId;
     setIsTranslating(true);
     setError("");
     setCopyFeedback("");
@@ -386,6 +407,7 @@ export default function App() {
           provider: settings.provider,
         },
       });
+      if (pendingTranslation.current !== requestId) return;
       setTranslated({
         text: result.translatedText, language: targetLanguage,
         sourceText: content, sourceLanguage,
@@ -394,9 +416,14 @@ export default function App() {
       setTranslationRevision((revision) => revision + 1);
       setDetectedSource(result.detectedLanguage ? { text: content, language: result.detectedLanguage } : undefined);
     } catch (reason) {
-      setError(`Não foi possível traduzir o texto. ${String(reason)}`);
+      if (pendingTranslation.current === requestId) {
+        setError(`Não foi possível traduzir o texto. ${String(reason)}`);
+      }
     } finally {
-      setIsTranslating(false);
+      if (pendingTranslation.current === requestId) {
+        pendingTranslation.current = null;
+        setIsTranslating(false);
+      }
     }
   }
 
@@ -506,6 +533,7 @@ export default function App() {
   }
 
   useEffect(() => {
+    if (showSettings) return;
     const handler = (event: globalThis.KeyboardEvent) => {
       // Escape e as setas devem continuar controlando apenas a lista nativa aberta.
       const select = event.target instanceof Element ? event.target.closest("select") : null;
@@ -615,17 +643,12 @@ export default function App() {
         <section className="compact-translator">
           <header className="compact-topbar">
             <p className="eyebrow">TRADUÇÃO RÁPIDA</p>
-            <button className="icon-button" type="button" aria-label="Abrir configurações" onClick={openSettings}>⚙</button>
+            <button ref={settingsTriggerRef} className="icon-button" type="button" aria-label="Abrir configurações" onClick={openSettings}>⚙</button>
           </header>
           <div className="compact-language-selects">
-            <select aria-label="Idioma de entrada" value={sourceLanguage} onChange={(event) => updateSourceLanguage(event.target.value)}>
-              <option value="auto">Detectar idioma</option>
-              {languageOptions.map((language) => <option key={language.value} value={language.value}>{language.label}</option>)}
-            </select>
+            <LanguageSelect label="Idioma de entrada" value={sourceLanguage} onChange={updateSourceLanguage} allowDetection />
             {swapButton}
-            <select aria-label="Idioma de saída" value={targetLanguage} onChange={(event) => updateTargetLanguage(event.target.value)}>
-              {languageOptions.map((language) => <option key={language.value} value={language.value}>{language.label}</option>)}
-            </select>
+            <LanguageSelect label="Idioma de saída" value={targetLanguage} onChange={updateTargetLanguage} />
           </div>
           <form onSubmit={translate}>
             <div className="compact-entry">
@@ -679,17 +702,14 @@ export default function App() {
               <p className="eyebrow">EARTHTRANSLATE</p>
               <h1>Tradução rápida, sem sair do ritmo.</h1>
             </div>
-            <button className="icon-button" type="button" aria-label="Abrir configurações" onClick={openSettings}>⚙</button>
+            <button ref={settingsTriggerRef} className="icon-button" type="button" aria-label="Abrir configurações" onClick={openSettings}>⚙</button>
           </header>
 
           <form onSubmit={translate} className="translator">
             <section className="panel input-panel">
               <div className="panel-heading">
                 <label htmlFor="source-text">Texto original</label>
-                <select aria-label="Idioma de entrada" value={sourceLanguage} onChange={(event) => updateSourceLanguage(event.target.value)}>
-                  <option value="auto">Detectar idioma</option>
-                  {languageOptions.map((language) => <option key={language.value} value={language.value}>{language.label}</option>)}
-                </select>
+                <LanguageSelect label="Idioma de entrada" value={sourceLanguage} onChange={updateSourceLanguage} allowDetection />
               </div>
               <textarea
                 id="source-text"
@@ -717,13 +737,7 @@ export default function App() {
             <section className="panel result-panel">
               <div className="panel-heading">
                 <span>Tradução</span>
-                <select
-                  aria-label="Idioma de destino"
-                  value={targetLanguage}
-                  onChange={(event) => updateTargetLanguage(event.target.value)}
-                >
-                  {languageOptions.map((language) => <option key={language.value} value={language.value}>{language.label}</option>)}
-                </select>
+                <LanguageSelect label="Idioma de destino" value={targetLanguage} onChange={updateTargetLanguage} />
               </div>
               {isTranslating ? <TranslationLoading /> : (
                 <div key={translationRevision} className={`translation-details result-enter ${moreTranslations.length > 0 ? "has-more" : ""}`}>
@@ -776,15 +790,24 @@ export default function App() {
         </>
       )}
 
-      <div className="modal-backdrop settings-backdrop" role="presentation" hidden={!showSettings} {...(!showSettings && { inert: "" })}>
-        <section className="settings-modal settings-panel" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <dialog
+        ref={settingsDialogRef}
+        className="modal-backdrop settings-backdrop"
+        aria-labelledby="settings-title"
+        onCancel={(event) => {
+          if (event.target !== event.currentTarget) return;
+          event.preventDefault();
+          if (!savingSettings) closeSettings();
+        }}
+      >
+        <section className="settings-modal settings-panel">
           <div className="settings-scroll" ref={settingsScrollRef}>
             <div className="modal-heading">
               <div>
                 <p className="eyebrow">PREFERÊNCIAS</p>
                 <h2 id="settings-title">Configurações</h2>
               </div>
-              <button className="icon-button" type="button" aria-label="Fechar configurações" disabled={savingSettings} onClick={closeSettings}>
+              <button ref={settingsCloseRef} className="icon-button" type="button" aria-label="Fechar configurações" disabled={savingSettings} onClick={closeSettings}>
                 ×
               </button>
             </div>
@@ -821,16 +844,11 @@ export default function App() {
               </label>
               <label className="field">
                 <span>Idioma de entrada padrão</span>
-                <select value={draftSettings.sourceLanguage} onChange={(event) => updateDraftLanguage("source", event.target.value)}>
-                  <option value="auto">Detectar idioma</option>
-                  {languageOptions.map((language) => <option key={language.value} value={language.value}>{language.label}</option>)}
-                </select>
+                <LanguageSelect value={draftSettings.sourceLanguage} onChange={(value) => updateDraftLanguage("source", value)} allowDetection />
               </label>
               <label className="field">
                 <span>Idioma de destino padrão</span>
-                <select value={draftSettings.targetLanguage} onChange={(event) => updateDraftLanguage("target", event.target.value)}>
-                  {languageOptions.map((language) => <option key={language.value} value={language.value}>{language.label}</option>)}
-                </select>
+                <LanguageSelect value={draftSettings.targetLanguage} onChange={(value) => updateDraftLanguage("target", value)} />
                 <small className="field-hint">Os idiomas padrão de entrada e destino são aplicados na próxima vez que o app for iniciado.</small>
               </label>
               <ProviderSettingsFields
@@ -891,7 +909,7 @@ export default function App() {
             </div>
           </div>
         </section>
-      </div>
+      </dialog>
       {!startupUpdate && showVoiceSetup && !showSettings && (
         <div className="modal-backdrop" role="presentation">
           <section className="settings-modal" role="dialog" aria-modal="true" aria-labelledby="voice-setup-title">

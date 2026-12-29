@@ -15,8 +15,9 @@ function makeScrollArea() {
   });
   const dispose = smoothSettingsWheel(area as unknown as HTMLElement);
 
-  function wheel(deltaY: number, deltaMode = 0) {
+  function wheel(deltaY: number, deltaMode = 0, target?: Element) {
     const event = Object.assign(new Event("wheel", { cancelable: true }), { deltaY, deltaMode });
+    if (target) Object.defineProperty(event, "target", { value: target });
     area.dispatchEvent(event);
     return event.defaultPrevented;
   }
@@ -53,6 +54,20 @@ describe("rolagem suave nas configurações", () => {
     area.scrollHeight = area.clientHeight;
     expect(wheel(100)).toBe(false);
     expect(area.scrollTo).not.toHaveBeenCalled();
+    dispose();
+  });
+
+  it("rola o diálogo de configurações sem capturar a roda de um diálogo aninhado", () => {
+    const { area, dispose, wheel } = makeScrollArea();
+    const settingsDialog = { contains: (element: unknown) => element === area };
+    const infoDialog = { contains: () => false };
+    const targetIn = (dialog: typeof settingsDialog) => Object.assign(new Element(), {
+      closest: (selector: string) => selector === "dialog[open]" ? dialog : null,
+    });
+
+    expect(wheel(100, 0, targetIn(settingsDialog))).toBe(true);
+    expect(wheel(100, 0, targetIn(infoDialog))).toBe(false);
+    expect(area.scrollTo).toHaveBeenCalledTimes(1);
     dispose();
   });
 });

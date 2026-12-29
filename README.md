@@ -73,6 +73,8 @@ O arquivo `release/EarthTranslate-<versão>-portable.zip` conterá apenas o exec
 O atalho global deverá ser configurável e detectar conflitos com o sistema ou outros aplicativos.
 A janela é dimensionada antes de aparecer ao abrir os modos padrão e compacto.
 O modo compacto também exibe os nomes completos dos idiomas.
+Ao abrir a tradução rápida, o campo começa vazio e respostas pendentes da tela
+anterior são descartadas.
 
 Use **Inverter idiomas** para trocar a entrada e o destino. No modo padrão, o
 botão fica entre os painéis de texto; no compacto, entre os seletores de idioma.
@@ -86,7 +88,8 @@ manualmente.
 ## Configurações
 
 A página de configurações tem rolagem suave, respeitando a preferência de
-movimento reduzido do sistema.
+movimento reduzido do sistema. **Tab** navega pelo diálogo; **Esc** cancela e
+volta ao botão de configurações.
 
 A tela de configurações permitirá:
 

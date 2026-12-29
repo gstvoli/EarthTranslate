@@ -7,7 +7,8 @@ export function smoothSettingsWheel(scrollArea: HTMLElement): () => void {
   const onWheel = (event: WheelEvent) => {
     if (reducedMotion.matches || !event.cancelable || event.ctrlKey || event.shiftKey || event.deltaX) return;
     if (event.target instanceof Element) {
-      if (event.target.closest("dialog[open]")) return;
+      const dialog = event.target.closest("dialog[open]");
+      if (dialog && !dialog.contains(scrollArea)) return;
       if (supportsOpenSelect && event.target.closest("select:open")) return;
     }
 

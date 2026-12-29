@@ -30,7 +30,8 @@ localmente; o texto não é enviado a serviços externos.
 Para reduzir o tempo de espera, o motor é mantido aberto enquanto o aplicativo
 está em execução e conserva até duas vozes carregadas em memória. A primeira
 reprodução de cada voz pode demorar mais; ao instalar ou remover uma voz, o
-motor é reiniciado para liberar os arquivos.
+motor é reiniciado para liberar os arquivos. Pedir uma voz que não está
+instalada não descarrega as outras vozes.
 
 O aplicativo mostra uma leitura aproximada abaixo do **texto original** e da
 **tradução**, nos modos padrão e compacto, para cada texto com até três palavras.
@@ -39,6 +40,8 @@ escolha o idioma de quem está lendo: português, inglês, espanhol, francês,
 alemão, italiano ou japonês (katakana). O padrão lê o idioma/região do Windows;
 quando não houver perfil correspondente, usa inglês, indicado na configuração.
 A preferência é salva e não altera os idiomas de entrada ou saída da tradução.
+Ao trocar o idioma de leitura, a pronúncia exibida é adaptada sem pedir ao
+Piper que processe novamente o mesmo texto.
 
 O IPA do eSpeak/Piper é usado apenas internamente e convertido por regras
 fonéticas em grafias familiares. Sílabas tônicas aparecem em maiúsculas. É

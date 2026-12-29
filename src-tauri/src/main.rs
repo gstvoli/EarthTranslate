@@ -80,6 +80,12 @@ struct PiperWorker {
     output: BufReader<ChildStdout>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum PiperRequestError {
+    Operation(String),
+    Communication(String),
+}
+
 impl PiperWorker {
     fn start() -> Result<Self, String> {
         let base = std::env::var_os("LOCALAPPDATA")
@@ -108,25 +114,40 @@ impl PiperWorker {
         Ok(Self { child, input, output })
     }
 
-    fn request(&mut self, operation: &str, language: &str, text: &str) -> Result<String, String> {
+    fn request(
+        &mut self, operation: &str, language: &str, text: &str,
+    ) -> Result<String, PiperRequestError> {
         let request = json!({ "operation": operation, "language": language, "text": text });
         writeln!(self.input, "{request}")
             .and_then(|_| self.input.flush())
-            .map_err(|error| format!("Não foi possível enviar o texto ao Piper: {error}"))?;
-        let mut line = String::new();
-        if self.output.read_line(&mut line)
-            .map_err(|error| format!("Não foi possível receber o áudio do Piper: {error}"))? == 0 {
-            return Err("O motor de voz foi encerrado inesperadamente. Tente novamente.".into());
-        }
-        let response: serde_json::Value = serde_json::from_str(&line)
-            .map_err(|_| "O motor de voz retornou uma resposta inválida.".to_string())?;
-        if let Some(error) = response.get("error").and_then(|value| value.as_str()) {
-            return Err(error.to_string());
-        }
-        let field = if operation == "pronunciation" { "pronunciation" } else { "audio" };
-        response.get(field).and_then(|value| value.as_str())
-            .map(str::to_owned).ok_or_else(|| "O motor de voz não retornou um resultado válido.".to_string())
+            .map_err(|error| PiperRequestError::Communication(format!(
+                "Não foi possível enviar o texto ao Piper: {error}"
+            )))?;
+        read_piper_response(&mut self.output, operation)
     }
+}
+
+fn read_piper_response(
+    output: &mut impl BufRead, operation: &str,
+) -> Result<String, PiperRequestError> {
+    use PiperRequestError::{Communication, Operation};
+
+    let mut line = String::new();
+    let bytes = output.read_line(&mut line).map_err(|error| Communication(format!(
+        "Não foi possível receber a resposta do Piper: {error}"
+    )))?;
+    if bytes == 0 {
+        return Err(Communication("O motor de voz foi encerrado inesperadamente. Tente novamente.".into()));
+    }
+    let response: serde_json::Value = serde_json::from_str(&line)
+        .map_err(|_| Communication("O motor de voz retornou uma resposta inválida.".into()))?;
+    if let Some(error) = response.get("error").and_then(|value| value.as_str()) {
+        return Err(Operation(error.to_string()));
+    }
+    let field = if operation == "pronunciation" { "pronunciation" } else { "audio" };
+    response.get(field).and_then(|value| value.as_str())
+        .map(str::to_owned)
+        .ok_or_else(|| Communication("O motor de voz não retornou um resultado válido.".into()))
 }
 
 impl Drop for PiperWorker {
@@ -175,11 +196,14 @@ async fn manage_piper(
                     if current.is_none() {
                         *current = Some(PiperWorker::start()?);
                     }
-                    let result = current.as_mut().unwrap().request(&action, lang, content);
-                    if result.is_err() {
-                        *current = None;
-                    }
-                    return result;
+                    return match current.as_mut().unwrap().request(&action, lang, content) {
+                        Ok(result) => Ok(result),
+                        Err(PiperRequestError::Operation(message)) => Err(message),
+                        Err(PiperRequestError::Communication(message)) => {
+                            *current = None;
+                            Err(message)
+                        }
+                    };
                 }
                 if action == "install" || action == "remove" {
                     // Liberar os arquivos do modelo antes de alterá-los no Windows.
@@ -1000,6 +1024,32 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn piper_reports_missing_voice_without_losing_the_response_stream() {
+        let mut output = concat!(
+            "{\"error\":\"Voz HE não instalada.\"}\n",
+            "{\"audio\":\"YXVkaW8=\"}\n",
+            "{\"pronunciation\":\"ipa\"}\n",
+        ).as_bytes();
+
+        assert_eq!(
+            read_piper_response(&mut output, "speak"),
+            Err(PiperRequestError::Operation("Voz HE não instalada.".into()))
+        );
+        assert_eq!(read_piper_response(&mut output, "speak"), Ok("YXVkaW8=".into()));
+        assert_eq!(read_piper_response(&mut output, "pronunciation"), Ok("ipa".into()));
+    }
+
+    #[test]
+    fn piper_classifies_eof_and_invalid_replies_as_communication_errors() {
+        for mut output in ["", "invalido\n", "{\"pronunciation\":\"ipa\"}\n"].map(str::as_bytes) {
+            assert!(matches!(
+                read_piper_response(&mut output, "speak"),
+                Err(PiperRequestError::Communication(_))
+            ));
+        }
+    }
 
     #[test]
     fn only_current_window_opening_can_show_the_window() {
