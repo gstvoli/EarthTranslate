@@ -24,6 +24,7 @@ import {
   selectTranslationLanguage, type LanguageField, type LanguagePair, type SourceDetection, type TranslatedText,
 } from "./lib/languages";
 import { signalStartupReadyAfterPaint, startupReadyEvent } from "./lib/startup";
+import { revealWindow } from "./lib/windowReveal";
 import { ProviderSettingsFields, type ApiKeyStatus } from "./components/ProviderSettingsFields";
 import { SettingsInfo } from "./components/SettingsInfo";
 import { BusyLabel, StatusToast, TranslationLoading } from "./components/Feedback";
@@ -149,6 +150,7 @@ export default function App() {
     installing?: boolean;
   } | null>(() => import.meta.env.DEV ? null : { message: "Verificando atualizações..." });
   const skipStartupUpdate = useRef(false);
+  const appShellRef = useRef<HTMLElement>(null);
   const textAreaRef = useRef<HTMLTextAreaElement>(null);
   const quickInputRef = useRef<HTMLInputElement>(null);
   const settingsDialogRef = useRef<HTMLDialogElement>(null);
@@ -385,7 +387,11 @@ export default function App() {
   }, []);
 
   useLayoutEffect(() => {
-    if (openingId) void invoke("complete_window_open", { id: openingId });
+    const shell = appShellRef.current;
+    if (!openingId || !shell) return;
+    const elements = [shell];
+    if (settingsDialogRef.current?.open) elements.push(settingsDialogRef.current);
+    return revealWindow(elements, () => invoke("complete_window_open", { id: openingId }));
   }, [openingId]);
 
   async function translate(event?: FormEvent) {
@@ -624,7 +630,7 @@ export default function App() {
           <button className="window-close" type="button" aria-label="Fechar" onClick={() => void getCurrentWindow().close()}>×</button>
         </div>
       </header>
-      <main className={`app-shell ${layout === "compact" ? "compact-mode" : ""}`}>
+      <main ref={appShellRef} className={`app-shell ${layout === "compact" ? "compact-mode" : ""}`}>
       {startupUpdate ? (
         <section className="startup-update" aria-label="Atualização do EarthTranslate">
           <div className="startup-brand" aria-hidden="true">ET</div>

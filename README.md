@@ -72,6 +72,8 @@ O arquivo `release/EarthTranslate-<versão>-portable.zip` conterá apenas o exec
 
 O atalho global deverá ser configurável e detectar conflitos com o sistema ou outros aplicativos.
 A janela é dimensionada antes de aparecer ao abrir os modos padrão e compacto.
+Ao reexibir a janela pela bandeja ou pelos atalhos, o conteúdo entra com uma
+transição curta, respeitando a preferência de movimento reduzido do sistema.
 O modo compacto também exibe os nomes completos dos idiomas.
 Ao abrir a tradução rápida, o campo começa vazio e respostas pendentes da tela
 anterior são descartadas.
