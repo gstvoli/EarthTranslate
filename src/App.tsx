@@ -21,7 +21,7 @@ import { smoothSettingsWheel } from "./lib/settingsScroll";
 import { providerRequiresApiKey } from "./lib/providers";
 import {
   baseLanguageCode, getDetectedLanguage, languageOptions, prepareTranslationSwap,
-  selectTranslationLanguage, type LanguageField, type SourceDetection, type TranslatedText,
+  selectTranslationLanguage, type LanguageField, type LanguagePair, type SourceDetection, type TranslatedText,
 } from "./lib/languages";
 import { signalStartupReadyAfterPaint, startupReadyEvent } from "./lib/startup";
 import { ProviderSettingsFields, type ApiKeyStatus } from "./components/ProviderSettingsFields";
@@ -95,6 +95,11 @@ function ShortcutInput({
 
 export default function App() {
   const [settings, setSettings] = useState<Settings>(loadSettings);
+  const [translationLanguages, setTranslationLanguages] = useState<LanguagePair>(() => ({
+    sourceLanguage: settings.sourceLanguage,
+    targetLanguage: settings.targetLanguage,
+  }));
+  const { sourceLanguage, targetLanguage } = translationLanguages;
   const [draftSettings, setDraftSettings] = useState<Settings>(settings);
   const [showSettings, setShowSettings] = useState(false);
   const [apiKeyInput, setApiKeyInput] = useState("");
@@ -120,14 +125,14 @@ export default function App() {
   const [pronunciationRevision, setPronunciationRevision] = useState(0);
   const [detectedSource, setDetectedSource] = useState<SourceDetection>();
   const detectedLanguage = getDetectedLanguage(text, detectedSource);
-  const sourceTextLanguage = settings.sourceLanguage === "auto"
+  const sourceTextLanguage = sourceLanguage === "auto"
     ? baseLanguageCode(detectedLanguage)
-    : settings.sourceLanguage;
+    : sourceLanguage;
   const sourceTextDirection = sourceTextLanguage === "he" ? "rtl"
-    : settings.sourceLanguage === "auto" ? "auto" : undefined;
+    : sourceLanguage === "auto" ? "auto" : undefined;
   const readingLanguage = resolvePronunciationLanguage(settings.pronunciationLanguage, systemLocale);
-  const pendingDetection = settings.sourceLanguage === "auto" && !detectedLanguage;
-  const swap = prepareTranslationSwap(settings, text, detectedLanguage, translated);
+  const pendingDetection = sourceLanguage === "auto" && !detectedLanguage;
+  const swap = prepareTranslationSwap(translationLanguages, text, detectedLanguage, translated);
   const [isTranslating, setIsTranslating] = useState(false);
   const canSwap = !!swap && !isTranslating && voiceBusy !== "speak";
   const [error, setError] = useState("");
@@ -376,14 +381,14 @@ export default function App() {
       const result = await invoke<TranslationResponse>("translate", {
         request: {
           text: content,
-          source: settings.sourceLanguage,
-          target: settings.targetLanguage,
+          source: sourceLanguage,
+          target: targetLanguage,
           provider: settings.provider,
         },
       });
       setTranslated({
-        text: result.translatedText, language: settings.targetLanguage,
-        sourceText: content, sourceLanguage: settings.sourceLanguage,
+        text: result.translatedText, language: targetLanguage,
+        sourceText: content, sourceLanguage,
         alternativeTranslations: result.alternativeTranslations, moreTranslations: result.moreTranslations,
       });
       setTranslationRevision((revision) => revision + 1);
@@ -439,7 +444,6 @@ export default function App() {
         closeToTray: draftSettings.closeToTray,
       });
       localStorage.setItem(settingsKey, JSON.stringify(draftSettings));
-      if (draftSettings.sourceLanguage !== settings.sourceLanguage) setDetectedSource(undefined);
       setSettings(draftSettings);
       closeSettings();
       setError("");
@@ -454,23 +458,19 @@ export default function App() {
     }
   }
 
-  function updateTargetLanguage(targetLanguage: string) {
-    const nextSettings = { ...settings, ...selectTranslationLanguage(settings, "target", targetLanguage) };
-    if (nextSettings.sourceLanguage !== settings.sourceLanguage) setDetectedSource(undefined);
-    setSettings(nextSettings);
-    localStorage.setItem(settingsKey, JSON.stringify(nextSettings));
+  function updateTargetLanguage(value: string) {
+    const nextLanguages = selectTranslationLanguage(translationLanguages, "target", value);
+    if (nextLanguages.sourceLanguage !== sourceLanguage) setDetectedSource(undefined);
+    setTranslationLanguages(nextLanguages);
   }
 
-  function updateSourceLanguage(sourceLanguage: string) {
+  function updateSourceLanguage(value: string) {
     setDetectedSource(undefined);
-    const nextSettings = { ...settings, ...selectTranslationLanguage(settings, "source", sourceLanguage) };
-    setSettings(nextSettings);
-    localStorage.setItem(settingsKey, JSON.stringify(nextSettings));
+    setTranslationLanguages((current) => selectTranslationLanguage(current, "source", value));
   }
 
   function swapLanguages() {
     if (!swap || !canSwap) return;
-    const nextSettings = { ...settings, ...swap.pair };
     audioRef.current?.pause();
     audioRef.current = null;
     setPlayingVoice(false);
@@ -479,8 +479,7 @@ export default function App() {
     setTranslated(undefined);
     setCopyFeedback("");
     setError("");
-    setSettings(nextSettings);
-    localStorage.setItem(settingsKey, JSON.stringify(nextSettings));
+    setTranslationLanguages(swap.pair);
   }
 
   function updateDraftLanguage(field: LanguageField, value: string) {
@@ -619,12 +618,12 @@ export default function App() {
             <button className="icon-button" type="button" aria-label="Abrir configurações" onClick={openSettings}>⚙</button>
           </header>
           <div className="compact-language-selects">
-            <select aria-label="Idioma de entrada" value={settings.sourceLanguage} onChange={(event) => updateSourceLanguage(event.target.value)}>
+            <select aria-label="Idioma de entrada" value={sourceLanguage} onChange={(event) => updateSourceLanguage(event.target.value)}>
               <option value="auto">Detectar idioma</option>
               {languageOptions.map((language) => <option key={language.value} value={language.value}>{language.label}</option>)}
             </select>
             {swapButton}
-            <select aria-label="Idioma de saída" value={settings.targetLanguage} onChange={(event) => updateTargetLanguage(event.target.value)}>
+            <select aria-label="Idioma de saída" value={targetLanguage} onChange={(event) => updateTargetLanguage(event.target.value)}>
               {languageOptions.map((language) => <option key={language.value} value={language.value}>{language.label}</option>)}
             </select>
           </div>
@@ -687,7 +686,7 @@ export default function App() {
             <section className="panel input-panel">
               <div className="panel-heading">
                 <label htmlFor="source-text">Texto original</label>
-                <select aria-label="Idioma de entrada" value={settings.sourceLanguage} onChange={(event) => updateSourceLanguage(event.target.value)}>
+                <select aria-label="Idioma de entrada" value={sourceLanguage} onChange={(event) => updateSourceLanguage(event.target.value)}>
                   <option value="auto">Detectar idioma</option>
                   {languageOptions.map((language) => <option key={language.value} value={language.value}>{language.label}</option>)}
                 </select>
@@ -720,7 +719,7 @@ export default function App() {
                 <span>Tradução</span>
                 <select
                   aria-label="Idioma de destino"
-                  value={settings.targetLanguage}
+                  value={targetLanguage}
                   onChange={(event) => updateTargetLanguage(event.target.value)}
                 >
                   {languageOptions.map((language) => <option key={language.value} value={language.value}>{language.label}</option>)}
@@ -832,6 +831,7 @@ export default function App() {
                 <select value={draftSettings.targetLanguage} onChange={(event) => updateDraftLanguage("target", event.target.value)}>
                   {languageOptions.map((language) => <option key={language.value} value={language.value}>{language.label}</option>)}
                 </select>
+                <small className="field-hint">Os idiomas padrão de entrada e destino são aplicados na próxima vez que o app for iniciado.</small>
               </label>
               <ProviderSettingsFields
                 provider={draftSettings.provider}

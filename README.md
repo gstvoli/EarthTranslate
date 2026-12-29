@@ -99,6 +99,11 @@ A tela de configurações permitirá:
 - Restaurar os atalhos padrão.
 - Escolher idiomas padrão e o provedor de tradução.
 
+Os idiomas padrão de entrada e destino só são aplicados ao iniciar o app.
+Alterar ou inverter os idiomas na tela de tradução afeta apenas a sessão atual,
+inclusive ao alternar entre os modos padrão e compacto. Para aplicar novos
+padrões, encerre o app e abra novamente.
+
 Os idiomas de entrada e saída não ficam iguais: escolher uma entrada igual à
 saída avança a saída; escolher uma saída igual à entrada recua a entrada.
 A regra vale nos dois modos e nas configurações. Na entrada, a opção anterior
