@@ -66,6 +66,13 @@ describe("pronúncia escrita", () => {
     }
   });
 
+  it("ignora hebraico rotulado como português e texto latino rotulado como hebraico", () => {
+    expect(getPronunciationTarget("שָׁנָה טוֹבָה!", "pt-BR")).toBeNull();
+    expect(getPronunciationTarget("Feliz ano novo", "he")).toBeNull();
+    expect(getPronunciationTarget("שלום EarthTranslate", "he"))
+      .toEqual({ text: "שלום EarthTranslate", language: "he" });
+  });
+
   it("oferece leituras sem IPA nos sete perfis de idioma", () => {
     for (const { value: language } of pronunciationLanguages) {
       const result = formatPronunciation("həlˈoʊ wˈɜːld", "en", language);

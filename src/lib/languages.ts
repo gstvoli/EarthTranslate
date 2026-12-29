@@ -14,6 +14,14 @@ export function baseLanguageCode(language?: string): string | undefined {
   return code === "iw" ? "he" : code;
 }
 
+export function hasMismatchedHebrewScript(text: string, language: string): boolean {
+  const letters = text.replace(/[^\p{L}]/gu, "");
+  if (!letters) return false;
+  return baseLanguageCode(language) === "he"
+    ? !/\p{Script=Hebrew}/u.test(letters)
+    : /^\p{Script=Hebrew}+$/u.test(letters);
+}
+
 export type LanguagePair = { sourceLanguage: string; targetLanguage: string };
 export type LanguageField = "source" | "target";
 export type SourceDetection = { text: string; language: string };
@@ -32,16 +40,24 @@ export function getDetectedLanguage(text: string, detection?: SourceDetection): 
 
 export function prepareTranslationSwap(
   pair: LanguagePair, text: string, detectedLanguage?: string, translated?: TranslatedText,
-): { pair: LanguagePair; text: string } | null {
+): { pair: LanguagePair; text: string; translated?: TranslatedText } | "needs-translation" | null {
   const source = pair.sourceLanguage === "auto" ? baseLanguageCode(detectedLanguage) : pair.sourceLanguage;
   const target = pair.targetLanguage;
   if (!source || source === target || !targetLanguages.includes(source) || !targetLanguages.includes(target)) return null;
 
-  const matchesCurrentInput = translated?.sourceText === text.trim()
-    && translated.sourceLanguage === pair.sourceLanguage && translated.language === target;
+  const swappedPair = { sourceLanguage: target, targetLanguage: source };
+  const sourceText = text.trim();
+  if (!sourceText) return { pair: swappedPair, text };
+  if (!translated?.text.trim() || translated.sourceText !== sourceText
+    || translated.sourceLanguage !== pair.sourceLanguage || translated.language !== target
+    || hasMismatchedHebrewScript(sourceText, source) || hasMismatchedHebrewScript(translated.text, target)) {
+    return "needs-translation";
+  }
+
   return {
-    pair: { sourceLanguage: target, targetLanguage: source },
-    text: matchesCurrentInput && translated.text.trim() ? translated.text : text,
+    pair: swappedPair,
+    text: translated.text,
+    translated: { text, language: source, sourceText: translated.text.trim(), sourceLanguage: target },
   };
 }
 

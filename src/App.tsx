@@ -20,7 +20,7 @@ import { parseSettings } from "./lib/settings";
 import { smoothSettingsWheel } from "./lib/settingsScroll";
 import { providerRequiresApiKey } from "./lib/providers";
 import {
-  baseLanguageCode, getDetectedLanguage, prepareTranslationSwap,
+  baseLanguageCode, getDetectedLanguage, hasMismatchedHebrewScript, prepareTranslationSwap,
   selectTranslationLanguage, type LanguageField, type LanguagePair, type SourceDetection, type TranslatedText,
 } from "./lib/languages";
 import { signalStartupReadyAfterPaint, startupReadyEvent } from "./lib/startup";
@@ -138,7 +138,7 @@ export default function App() {
   const swap = prepareTranslationSwap(translationLanguages, text, detectedLanguage, translated);
   const [isTranslating, setIsTranslating] = useState(false);
   const pendingTranslation = useRef<symbol | null>(null);
-  const canSwap = !!swap && !isTranslating && voiceBusy !== "speak";
+  const canSwap = !!swap && swap !== "needs-translation" && !isTranslating && voiceBusy !== "speak";
   const [error, setError] = useState("");
   const [copyFeedback, setCopyFeedback] = useState("");
   const [showSavedSettingsNotice, setShowSavedSettingsNotice] = useState(false);
@@ -276,8 +276,12 @@ export default function App() {
       setPlayingVoice(false);
       return;
     }
-    if (!voices.some((voice) => voice.language === language)) {
+    if (!language || !voices.some((voice) => voice.language === language)) {
       setError("Selecione português, inglês, japonês ou hebraico. Para detecção automática, traduza o texto primeiro.");
+      return;
+    }
+    if (hasMismatchedHebrewScript(content, language)) {
+      setError("O idioma selecionado não corresponde à escrita do texto. Confira os idiomas antes de ouvir.");
       return;
     }
     setVoiceBusy("speak");
@@ -510,13 +514,19 @@ export default function App() {
   }
 
   function swapLanguages() {
-    if (!swap || !canSwap) return;
+    if (!swap || swap === "needs-translation" || !canSwap) return;
     audioRef.current?.pause();
     audioRef.current = null;
     setPlayingVoice(false);
-    setText(layout === "compact" ? swap.text.replace(/[\r\n]+/g, " ") : swap.text);
+    const nextText = layout === "compact" ? swap.text.replace(/[\r\n]+/g, " ") : swap.text;
+    setText(nextText);
     setDetectedSource(undefined);
-    setTranslated(undefined);
+    setTranslated(swap.translated && {
+      ...swap.translated,
+      sourceText: nextText.trim(),
+      alternativeTranslations: [],
+      moreTranslations: [],
+    });
     setCopyFeedback("");
     setError("");
     setTranslationLanguages(swap.pair);
@@ -596,7 +606,9 @@ export default function App() {
 
   const swapButton = (
     <SwapLanguagesButton
-      title={swap ? "Inverter idiomas" : pendingDetection
+      title={swap === "needs-translation"
+        ? "Traduza o texto atual com os idiomas corretos antes de inverter"
+        : swap ? "Inverter idiomas" : pendingDetection
         ? "Selecione um idioma de entrada ou traduza para detectá-lo"
         : "Escolha um idioma de entrada disponível e diferente do destino"}
       disabled={!canSwap}

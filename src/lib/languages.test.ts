@@ -87,23 +87,54 @@ describe("inversão dos idiomas", () => {
   const pair = { sourceLanguage: "pt", targetLanguage: "en" };
   const translated = { text: "Hello", language: "en", sourceText: "Olá", sourceLanguage: "pt" };
 
-  it("troca o par e leva a tradução atual para a entrada", () => {
-    expect(prepareTranslationSwap(pair, " Olá ", undefined, translated))
-      .toEqual({ pair: { sourceLanguage: "en", targetLanguage: "pt" }, text: "Hello" });
+  it("troca os idiomas mesmo com os campos vazios", () => {
     expect(prepareTranslationSwap(pair, ""))
       .toEqual({ pair: { sourceLanguage: "en", targetLanguage: "pt" }, text: "" });
   });
 
-  it("preserva a entrada se o resultado não for do texto e do par atuais", () => {
-    expect(prepareTranslationSwap(pair, "Até logo", undefined, translated)?.text).toBe("Até logo");
-    expect(prepareTranslationSwap({ ...pair, targetLanguage: "fr" }, "Olá", undefined, translated)?.text).toBe("Olá");
-    expect(prepareTranslationSwap({ ...pair, sourceLanguage: "es" }, "Olá", undefined, translated)?.text).toBe("Olá");
+  it("troca os dois textos junto com os idiomas e permite inverter de novo", () => {
+    expect(prepareTranslationSwap(pair, " Olá ", undefined, translated))
+      .toEqual({
+        pair: { sourceLanguage: "en", targetLanguage: "pt" },
+        text: "Hello",
+        translated: { text: " Olá ", language: "pt", sourceText: "Hello", sourceLanguage: "en" },
+      });
+
+    const hebrewPair = { sourceLanguage: "he", targetLanguage: "pt" };
+    const result = { text: "Feliz ano novo", language: "pt", sourceText: "שנה טובה", sourceLanguage: "he" };
+    const swapped = prepareTranslationSwap(hebrewPair, "שנה טובה", undefined, result);
+    if (!swapped || swapped === "needs-translation") throw new Error("A tradução atual deveria permitir a inversão");
+    expect(swapped).toEqual({
+      pair: { sourceLanguage: "pt", targetLanguage: "he" },
+      text: "Feliz ano novo",
+      translated: { text: "שנה טובה", language: "he", sourceText: "Feliz ano novo", sourceLanguage: "pt" },
+    });
+    expect(prepareTranslationSwap(swapped.pair, swapped.text, undefined, swapped.translated))
+      .toEqual({ pair: hebrewPair, text: "שנה טובה", translated: result });
+  });
+
+  it("não muda os idiomas quando falta uma tradução atual para o texto preenchido", () => {
+    expect(prepareTranslationSwap(pair, "Até logo", undefined, translated)).toBe("needs-translation");
+    expect(prepareTranslationSwap(pair, "Olá")).toBe("needs-translation");
+    expect(prepareTranslationSwap(pair, "Olá", undefined, { ...translated, text: " " })).toBe("needs-translation");
+    expect(prepareTranslationSwap({ ...pair, targetLanguage: "fr" }, "Olá", undefined, translated)).toBe("needs-translation");
+    expect(prepareTranslationSwap({ ...pair, sourceLanguage: "es" }, "Olá", undefined, translated)).toBe("needs-translation");
+  });
+
+  it("não inverte uma resposta em hebraico rotulada como português", () => {
+    const hebrewPair = { sourceLanguage: "he", targetLanguage: "pt" };
+    const unchanged = { text: "שנה טובה", language: "pt", sourceText: "שנה טובה", sourceLanguage: "he" };
+    expect(prepareTranslationSwap(hebrewPair, "שנה טובה", undefined, unchanged)).toBe("needs-translation");
   });
 
   it("aceita detecção automática apenas para um idioma disponível e diferente do destino", () => {
     const automatic = { ...pair, sourceLanguage: "auto" };
-    expect(prepareTranslationSwap(automatic, "שלום", "iw-IL")?.pair)
-      .toEqual({ sourceLanguage: "en", targetLanguage: "he" });
+    const result = { text: "Hello", language: "en", sourceText: "שלום", sourceLanguage: "auto" };
+    expect(prepareTranslationSwap(automatic, "שלום", "iw-IL", result)).toEqual({
+      pair: { sourceLanguage: "en", targetLanguage: "he" },
+      text: "Hello",
+      translated: { text: "שלום", language: "he", sourceText: "Hello", sourceLanguage: "en" },
+    });
     for (const detection of [undefined, "ar", "en-US"]) {
       expect(prepareTranslationSwap(automatic, "hello", detection)).toBeNull();
     }

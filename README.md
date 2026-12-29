@@ -22,8 +22,10 @@ automáticas estão disponíveis no Windows.
    e o de destino.
 3. Pressione `Ctrl+Enter` para traduzir e `Ctrl+Shift+C` para copiar o resultado.
 
-Use **Inverter idiomas** para trocar a direção. Se o resultado ainda
-corresponder ao texto e aos idiomas selecionados, ele passa para a entrada.
+Use **Inverter idiomas** para trocar a direção. Com texto na entrada, traduza-o
+primeiro: a tradução passa para a entrada e o texto original passa para o
+resultado. Se você editar o texto ou mudar os idiomas, traduza novamente antes
+de inverter.
 
 No Linux e no macOS, use também o botão na barra da janela para alternar os
 modos. No Linux Wayland, abra pelo menu do sistema: os atalhos globais estão

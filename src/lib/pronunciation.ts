@@ -1,4 +1,4 @@
-import { baseLanguageCode } from "./languages";
+import { baseLanguageCode, hasMismatchedHebrewScript } from "./languages";
 import { respellIpa, respellKana } from "./respelling";
 
 export const pronunciationLanguages = [
@@ -59,7 +59,8 @@ export function getPronunciationTarget(text: string, language?: string): Pronunc
   const content = text.trim();
   const base = baseLanguageCode(language);
   const supported = base === "he" ? base : supportedReadingLanguage(base ?? "");
-  return supported && isShortPronunciationText(content, supported) ? { text: content, language: supported } : null;
+  if (!supported || hasMismatchedHebrewScript(content, supported) || !isShortPronunciationText(content, supported)) return null;
+  return { text: content, language: supported };
 }
 
 export function formatPronunciation(
